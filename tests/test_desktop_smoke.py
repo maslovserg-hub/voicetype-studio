@@ -280,3 +280,36 @@ def test_clean_dictation_text_drops_hesitations() -> None:
     assert clean_dictation_text("а-а-а, понял") == "понял"
     # Real words that merely start with these letters survive.
     assert clean_dictation_text("а это эхо, мама") == "а это эхо, мама"
+
+
+def test_dictation_types_words_in_order_without_using_clipboard(monkeypatch) -> None:
+    import struct
+    from types import SimpleNamespace
+
+    import pytest
+
+    from desktop import dictation
+
+    api = dictation._win32()
+    if api is None:
+        pytest.skip("Win32 SendInput structures are only available on Windows")
+    events = []
+
+    def send_input(count, inputs, size):
+        assert size == api["ctypes"].sizeof(api["INPUT"])
+        pressed, released = inputs[::2], inputs[1::2]
+        for down, up in zip(pressed, released, strict=True):
+            assert down.type == up.type == 1
+            assert down.u.ki.wVk == up.u.ki.wVk == 0
+            assert down.u.ki.wScan == up.u.ki.wScan
+            assert (down.u.ki.dwFlags, up.u.ki.dwFlags) == (0x0004, 0x0006)
+        text = b"".join(struct.pack("<H", key.u.ki.wScan) for key in pressed)
+        events.append(text.decode("utf-16-le"))
+        return count
+
+    api["u32"] = SimpleNamespace(GetForegroundWindow=lambda: 1, SendInput=send_input)
+    monkeypatch.setattr(dictation, "time", SimpleNamespace(sleep=events.append))
+
+    dictation._type_text(api, "Так, отделяй. Да 🙂", target_hwnd=1)
+
+    assert events == ["Так, ", 0.05, "отделяй. ", 0.05, "Да ", 0.05, "🙂 "]

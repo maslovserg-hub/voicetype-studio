@@ -7,9 +7,8 @@ Architecture (preserves the standalone Voice Type behaviour):
 * while ``self.recording`` is true, blocks are buffered. ``SILENCE_BLK``
   blocks of below-threshold RMS — or hitting ``MAX_BLOCKS`` — flush the
   buffer to a worker thread that calls the injected ``transcribe_fn``;
-* the result is pasted into the foreground-window-at-press-time via the
-  Win32 clipboard + ``SendInput Ctrl+V`` dance — typing each word as a
-  separate paste avoids Punto Switcher and similar tools mangling the text.
+* the result is typed word by word into the foreground-window-at-press-time
+  using Win32 Unicode keyboard input.
 
 Threading
 ---------
@@ -28,6 +27,7 @@ from __future__ import annotations
 
 import logging
 import re
+import struct
 import sys
 import threading
 import time
@@ -120,16 +120,11 @@ def _normalize(audio):
     return audio
 
 
-# --- Win32 clipboard / SendInput paste machinery -------------------------
-#
-# Direct Win32 API — pynput's keyboard.Controller.type() is too slow for
-# real-time dictation and gets mangled by IME-aware text expanders.
+# --- Win32 Unicode typing ------------------------------------------------
 
-CF_UNICODETEXT = 13
-GMEM_MOVEABLE = 0x0002
+INPUT_KEYBOARD = 1
 KEYEVENTF_KEYUP = 0x0002
-VK_CONTROL = 0x11
-VK_V = 0x56
+KEYEVENTF_UNICODE = 0x0004
 TYPE_WORD_DELAY_S = 0.05
 
 
@@ -152,22 +147,6 @@ def _win32():
     u32.GetWindowThreadProcessId.restype = wt.DWORD
     u32.AttachThreadInput.argtypes = [wt.DWORD, wt.DWORD, wt.BOOL]
     u32.AttachThreadInput.restype = wt.BOOL
-    u32.OpenClipboard.argtypes = [wt.HWND]
-    u32.OpenClipboard.restype = wt.BOOL
-    u32.CloseClipboard.restype = wt.BOOL
-    u32.EmptyClipboard.restype = wt.BOOL
-    u32.GetClipboardData.argtypes = [wt.UINT]
-    u32.GetClipboardData.restype = wt.HANDLE
-    u32.SetClipboardData.argtypes = [wt.UINT, wt.HANDLE]
-    u32.SetClipboardData.restype = wt.HANDLE
-    k32.GlobalAlloc.argtypes = [wt.UINT, ctypes.c_size_t]
-    k32.GlobalAlloc.restype = wt.HANDLE
-    k32.GlobalLock.argtypes = [wt.HANDLE]
-    k32.GlobalLock.restype = ctypes.c_void_p
-    k32.GlobalUnlock.argtypes = [wt.HANDLE]
-    k32.GlobalUnlock.restype = wt.BOOL
-    k32.GlobalFree.argtypes = [wt.HANDLE]
-    k32.GlobalFree.restype = wt.HANDLE
 
     class _KI(ctypes.Structure):
         _fields_ = [
@@ -184,6 +163,9 @@ def _win32():
     class _INPUT(ctypes.Structure):
         _fields_ = [("type", wt.DWORD), ("u", _IU)]
 
+    u32.SendInput.argtypes = [wt.UINT, ctypes.POINTER(_INPUT), ctypes.c_int]
+    u32.SendInput.restype = wt.UINT
+
     return {
         "ctypes": ctypes,
         "u32": u32,
@@ -194,66 +176,16 @@ def _win32():
     }
 
 
-def _clipboard_get_text(api) -> str | None:
-    u32, k32, ctypes = api["u32"], api["k32"], api["ctypes"]
-    if not u32.OpenClipboard(None):
-        return None
-    try:
-        h = u32.GetClipboardData(CF_UNICODETEXT)
-        if not h:
-            return None
-        ptr = k32.GlobalLock(h)
-        if not ptr:
-            return None
-        try:
-            return ctypes.wstring_at(ptr)
-        finally:
-            k32.GlobalUnlock(h)
-    finally:
-        u32.CloseClipboard()
-
-
-def _clipboard_set_text(api, text: str) -> bool:
-    u32, k32, ctypes = api["u32"], api["k32"], api["ctypes"]
-    data = (text + "\0").encode("utf-16-le")
-    h = k32.GlobalAlloc(GMEM_MOVEABLE, len(data))
-    if not h:
-        return False
-    ptr = k32.GlobalLock(h)
-    if not ptr:
-        k32.GlobalFree(h)
-        return False
-    ctypes.memmove(ptr, data, len(data))
-    k32.GlobalUnlock(h)
-    if not u32.OpenClipboard(None):
-        k32.GlobalFree(h)
-        return False
-    try:
-        u32.EmptyClipboard()
-        if not u32.SetClipboardData(CF_UNICODETEXT, h):
-            k32.GlobalFree(h)
-            return False
-        return True
-    finally:
-        u32.CloseClipboard()
-
-
-def _send_ctrl_v(api) -> None:
+def _send_unicode(api, text: str) -> bool:
     u32, ctypes = api["u32"], api["ctypes"]
     INPUT, IU, KI = api["INPUT"], api["IU"], api["KI"]
-    seq = [
-        (VK_CONTROL, 0),
-        (VK_V, 0),
-        (VK_V, KEYEVENTF_KEYUP),
-        (VK_CONTROL, KEYEVENTF_KEYUP),
-    ]
     inputs = []
-    for vk, fl in seq:
-        u = IU()
-        u.ki = KI(vk, 0, fl, 0, 0)
-        inputs.append(INPUT(1, u))
+    # wScan holds one UTF-16 code unit. Characters outside the BMP use two.
+    for (code_unit,) in struct.iter_unpack("<H", text.encode("utf-16-le")):
+        for flags in (KEYEVENTF_UNICODE, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP):
+            inputs.append(INPUT(INPUT_KEYBOARD, IU(ki=KI(0, code_unit, flags, 0, 0))))
     arr = (INPUT * len(inputs))(*inputs)
-    u32.SendInput(len(inputs), arr, ctypes.sizeof(INPUT))
+    return u32.SendInput(len(inputs), arr, ctypes.sizeof(INPUT)) == len(inputs)
 
 
 def _force_foreground(api, hwnd: int) -> None:
@@ -271,31 +203,26 @@ def _force_foreground(api, hwnd: int) -> None:
         u32.SetForegroundWindow(hwnd)
 
 
-def _paste_text(api, text: str, target_hwnd: int | None) -> None:
+def _type_text(api, text: str, target_hwnd: int | None) -> None:
     if api is None or not text:
         return
     u32 = api["u32"]
     fg = u32.GetForegroundWindow()
-    if target_hwnd and fg != target_hwnd:
-        _force_foreground(api, target_hwnd)
+    target = target_hwnd or fg
+    if not target:
+        return
+    if fg != target:
+        _force_foreground(api, target)
         time.sleep(0.1)
 
-    saved = _clipboard_get_text(api)
-    chunks = [w + " " for w in text.split(" ") if w]
-    for i, chunk in enumerate(chunks):
-        if not _clipboard_set_text(api, chunk):
-            logger.warning("clipboard set failed mid-typing")
-            break
-        _send_ctrl_v(api)
-        if i < len(chunks) - 1:
+    for index, word in enumerate(re.findall(r"\S+\s*", text + " ")):
+        if index:
             time.sleep(TYPE_WORD_DELAY_S)
-
-    def _restore() -> None:
-        time.sleep(0.25)
-        if saved is not None:
-            _clipboard_set_text(api, saved)
-
-    threading.Thread(target=_restore, daemon=True).start()
+        if u32.GetForegroundWindow() != target:
+            return
+        if not _send_unicode(api, word):
+            logger.warning("SendInput failed during dictation typing")
+            return
 
 
 # --- main public class ---------------------------------------------------
@@ -537,12 +464,12 @@ class DictationListener:
         audio = np.concatenate(self._blocks)
         self._blocks, self._silence = [], 0
         threading.Thread(
-            target=self._transcribe_and_paste,
+            target=self._transcribe_and_type,
             args=(audio,),
             daemon=True,
         ).start()
 
-    def _transcribe_and_paste(self, audio) -> None:
+    def _transcribe_and_type(self, audio) -> None:
         try:
             audio = _trim_trailing_silence(audio)
             if len(audio) < SAMPLE_RATE * 0.3:
@@ -556,6 +483,6 @@ class DictationListener:
                     raw, text, self.cancelled, self._target_hwnd,
                 )
                 if text and not self.cancelled:
-                    _paste_text(self._win32, text, self._target_hwnd)
+                    _type_text(self._win32, text, self._target_hwnd)
         except Exception:
-            logger.exception("Dictation transcribe/paste failed")
+            logger.exception("Dictation transcribe/typing failed")
