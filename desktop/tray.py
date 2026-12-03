@@ -50,6 +50,7 @@ def build_tray(
     on_quit: Callable[[], None],
     on_open_settings: Callable[[], None] | None = None,
     on_open_live_subtitles: Callable[[], None] | None = None,
+    on_open_coach: Callable[[], None] | None = None,
     on_about: Callable[[], None] | None = None,
 ):
     """Build a configured ``pystray.Icon``. Caller invokes ``.run_detached()``.
@@ -86,6 +87,8 @@ def build_tray(
     ]
     if on_open_live_subtitles is not None:
         items.append(pystray.MenuItem("Живые субтитры", _wrap(on_open_live_subtitles)))
+    if on_open_coach is not None:
+        items.append(pystray.MenuItem("Помощник коуча", _wrap(on_open_coach)))
     if on_open_settings is not None:
         items.append(pystray.MenuItem("Настройки", _wrap(on_open_settings)))
     items.extend(

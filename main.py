@@ -143,12 +143,14 @@ class App:
         self._transcriptor: Optional[TranscriptorWindow] = None
         self._about_window = None  # CTkToplevel | None
         self._live_keys_dialog = None  # CTkToplevel | None
+        self._coach_window = None
 
         self.tray = build_tray(
             on_open_transcriptor=self._open_transcriptor_safe,
             on_quit=self._quit_safe,
             on_open_settings=self._open_settings_safe,
             on_open_live_subtitles=self._open_live_subtitles_safe,
+            on_open_coach=self._open_coach_safe,
             on_about=self._open_about_safe,
         )
 
@@ -214,6 +216,9 @@ class App:
     def _open_live_subtitles_safe(self) -> None:
         self.root.after(0, self._open_live_subtitles)
 
+    def _open_coach_safe(self) -> None:
+        self.root.after(0, self._open_coach)
+
     def _open_about_safe(self) -> None:
         self.root.after(0, self._open_about)
 
@@ -264,6 +269,19 @@ class App:
             )
         except Exception:
             logger.exception("Failed to open live subtitles")
+
+    def _open_coach(self) -> None:
+        if self._coach_window is not None and _winfo_alive(self._coach_window):
+            self._coach_window.lift()
+            return
+        from desktop.coach_window import CoachWindow
+
+        self._coach_window = CoachWindow(
+            self.root, asr_executor=self.asr_executor, bot_loop=self.bot_loop,
+            deepseek_key=self.settings.deepseek_api_key,
+            log_dir=config.data_dir / "logs" / "coach",
+        )
+        self._coach_window.lift()
 
     def _show_live_keys_dialog(self) -> None:
         existing = self._live_keys_dialog
@@ -373,6 +391,8 @@ class App:
 
     def _quit(self) -> None:
         self._quitting = True
+        if self._coach_window is not None and _winfo_alive(self._coach_window):
+            self._coach_window.close()
         # Tearing the root down here triggers the ``finally`` in ``run``.
         try:
             self.root.quit()
@@ -412,6 +432,9 @@ class App:
                 live.shutdown()
             except Exception:
                 pass
+        coach = getattr(self, "_coach_window", None)
+        if coach is not None:
+            coach.stop_session()
 
         # 2. drain the asyncio loop
         try:

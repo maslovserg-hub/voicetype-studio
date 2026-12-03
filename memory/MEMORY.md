@@ -11,3 +11,4 @@
 - [Session state 2026-10-10](project_session_2026-10-10.md) — v1.0.10: диктовка выкидывает «э-э-э/эм/мм/а-а» (ну/вот не трогаем); SpeechKit-защита в релизе
 - [Next release backlog](project_next_release_backlog.md) — ВЫПУЩЕНО в 1.0.11 (окно «О программе», прогрев GigaAM, Update.bat speed-limit); файл можно удалить
 - [Session state 2026-10-15](project_session_2026-10-15.md) — v1.0.11: «Живые субтитры» в трее, ключи Deepgram/DeepSeek в Настройках, трей без заголовка; перед СБОРКОЙ git fetch
+- [Электронный коуч и помощник коуча](coach_assistant_public_references.md) — публичные статьи и аналоги для двух режимов VoiceType
