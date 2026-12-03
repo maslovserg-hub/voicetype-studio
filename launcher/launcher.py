@@ -46,6 +46,7 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import tkinter as tk
@@ -53,6 +54,8 @@ import tkinter.filedialog as fd
 import urllib.request as ur
 import webbrowser
 import zipfile
+from pathlib import Path
+from uuid import uuid4
 
 # TODO(release): point this at the real GitHub Releases asset before publish.
 APP_URL = (
@@ -278,6 +281,51 @@ def launch() -> None:
 
 
 # ---- app install (download + extract zip) -------------------------------
+
+
+def _bundled_app_zip() -> Path | None:
+    if not getattr(sys, "frozen", False):
+        return None
+    bundle = Path(sys._MEIPASS) / "coach-app.zip"
+    return bundle if bundle.is_file() else None
+
+
+def _studio_running() -> bool:
+    import pywintypes
+    import win32con
+    import win32event
+
+    try:
+        handle = win32event.OpenMutex(win32con.SYNCHRONIZE, False, "VoiceTypeStudio_SingleInstance")
+    except pywintypes.error as exc:
+        if exc.winerror == 2:  # ERROR_FILE_NOT_FOUND
+            return False
+        raise
+    handle.Close()
+    return True
+
+
+def _install_bundled_app(bundle: Path, install: Path) -> None:
+    install.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="voicetype-coach-", dir=install.parent) as temp:
+        stage = Path(temp) / "app"
+        with zipfile.ZipFile(bundle) as archive:
+            archive.extractall(stage)
+        if not (stage / "VoiceTypeStudio.exe").is_file() or not (stage / "_internal/python312.dll").is_file():
+            raise ValueError("В установочном файле не хватает файлов приложения.")
+        backup = None
+        if install.exists():
+            pointer = install / "gigaam_cache_path.txt"
+            if pointer.is_file():
+                shutil.copyfile(pointer, stage / pointer.name)
+            backup = install.with_name(f"{install.name}.before-coach-{uuid4().hex}")
+            install.rename(backup)
+        try:
+            stage.rename(install)
+        except OSError:
+            if backup is not None:
+                backup.rename(install)
+            raise
 
 
 def _download_app_zip(set_progress, status_var, win: tk.Tk) -> None:
@@ -552,17 +600,18 @@ def _show_model_dialog(win: tk.Tk, set_progress, status_var, on_done) -> None:
 
 
 def run_installer() -> None:
+    bundle = _bundled_app_zip()
     # Fast path: app + model already in place — just launch. Still
     # make sure the Start-menu shortcut is there: ``create_...`` is
     # a no-op when ``shortcut_exists()`` returns True, so calling
     # it on every launch is cheap and catches users whose first run
     # raced past shortcut creation (e.g., an earlier broken build).
-    if already_installed() and model_resolved():
+    if bundle is None and already_installed() and model_resolved():
         create_start_menu_shortcut()
         launch()
 
     win = tk.Tk()
-    win.title("VoiceType Studio — установка")
+    win.title("VoiceType Studio — установка коуча" if bundle else "VoiceType Studio — установка")
     win.configure(bg=BG)
     win.resizable(False, False)
     win.geometry("460x260")
@@ -628,7 +677,13 @@ def run_installer() -> None:
 
     def _install_app() -> None:
         try:
-            if not already_installed():
+            if bundle is not None:
+                if _studio_running():
+                    win.after(0, status_var.set, "Закройте VoiceType Studio через трей и запустите установщик снова.")
+                    return
+                win.after(0, set_progress, 0.4, "Устанавливаю сборку с электронным коучем…")
+                _install_bundled_app(bundle, Path(INSTALL_DIR))
+            elif not already_installed():
                 _download_app_zip(set_progress, status_var, win)
             # Try once to drop a Start-menu shortcut. Best-effort: a failure
             # (no PowerShell, locked profile, etc.) shouldn't block launch.

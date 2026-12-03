@@ -20,6 +20,8 @@ SAMPLE_RATE = 16000
 BLOCK_SIZE = 1600
 PAUSE_BLOCKS = 7
 MAX_PHRASE_BLOCKS = 120
+CONVERSATION_PAUSE_BLOCKS = 11
+CONVERSATION_MAX_PHRASE_BLOCKS = 600
 MIN_VOICE_BLOCKS = 3
 MAX_PENDING_PHRASES = 8
 MIN_RMS = 0.004
@@ -30,6 +32,17 @@ SPEAKER_NAMES = {"coach": "Коуч", "client": "Клиент"}
 
 def milliseconds(seconds: float) -> float:
     return round(seconds * 1000, 1)
+
+
+def _conversation_chunks(audio: np.ndarray):
+    """Keep GigaAM inputs short and prefer a quiet cut near each limit."""
+    limit = 22 * SAMPLE_RATE
+    while len(audio) > limit:
+        end = min(range(limit, limit - 2 * SAMPLE_RATE, -BLOCK_SIZE),
+                  key=lambda cut: float(np.mean(np.square(audio[cut - BLOCK_SIZE:cut]))))
+        yield audio[:end]
+        audio = audio[end:]
+    yield audio
 
 
 @dataclass(frozen=True)
@@ -51,9 +64,12 @@ class Turn:
 
 
 class PhraseBuffer:
-    """Keep 200 ms of lead-in and close a phrase after 700 ms of silence."""
+    """Keep 200 ms of lead-in and close a phrase after a pause."""
 
-    def __init__(self) -> None:
+    def __init__(self, *, pause_blocks: int = PAUSE_BLOCKS,
+                 max_phrase_blocks: int = MAX_PHRASE_BLOCKS) -> None:
+        self._pause_blocks = pause_blocks
+        self._max_phrase_blocks = max_phrase_blocks
         self._lead = deque(maxlen=2)
         self._blocks: list[np.ndarray] = []
         self._start = self._end = 0.0
@@ -78,9 +94,9 @@ class PhraseBuffer:
         else:
             self._quiet += 1
 
-        if self._quiet >= PAUSE_BLOCKS:
+        if self._quiet >= self._pause_blocks:
             return self.finish("pause")
-        if len(self._blocks) >= MAX_PHRASE_BLOCKS:
+        if len(self._blocks) >= self._max_phrase_blocks:
             return self.finish("limit")
         return None
 
@@ -122,8 +138,12 @@ class SessionTrace:
 
 
 class CoachSession:
-    def __init__(self, log_dir: Path, executor: Executor, transcribe) -> None:
-        self.trace = SessionTrace(log_dir)
+    def __init__(self, log_dir: Path, executor: Executor, transcribe, *,
+                 trace: SessionTrace | None = None, listen_gate: threading.Event | None = None) -> None:
+        self.trace = trace if trace is not None else SessionTrace(log_dir)
+        self._listen_gate = listen_gate
+        self._pause_blocks = PAUSE_BLOCKS if listen_gate is None else CONVERSATION_PAUSE_BLOCKS
+        self._max_phrase_blocks = MAX_PHRASE_BLOCKS if listen_gate is None else CONVERSATION_MAX_PHRASE_BLOCKS
         self.turns: Queue[Turn] = Queue()
         self.issues: Queue[str] = Queue()
         self._executor = executor
@@ -137,7 +157,7 @@ class CoachSession:
         self._ids = itertools.count(1)
         self._client_loud_until = 0.0
         self.trace.write("session_started", sample_rate=SAMPLE_RATE, block_ms=100,
-                         pause_ms=PAUSE_BLOCKS * 100, max_pending=MAX_PENDING_PHRASES)
+                         pause_ms=self._pause_blocks * 100, max_pending=MAX_PENDING_PHRASES)
 
     def start_capture(self, sources, *, speakers: bool) -> None:
         self.trace.write("capture_requested", echo_gate=speakers)
@@ -203,7 +223,9 @@ class CoachSession:
         started = perf_counter()
         self.trace.write("asr_started", turn_id=turn_id, queue_ms=milliseconds(started - ready))
         try:
-            text = self._transcribe(phrase.audio, SAMPLE_RATE).strip()
+            chunks = (phrase.audio,) if self._listen_gate is None else _conversation_chunks(phrase.audio)
+            parts = (self._transcribe(chunk, SAMPLE_RATE).strip() for chunk in chunks)
+            text = " ".join(part for part in parts if part)
         except Exception as exc:
             self.trace.write("asr_error", turn_id=turn_id, error_type=type(exc).__name__,
                              asr_ms=milliseconds(perf_counter() - started))
@@ -212,7 +234,7 @@ class CoachSession:
         done = perf_counter()
         self.trace.write("asr_finished", turn_id=turn_id, asr_ms=milliseconds(done - started),
                          end_to_result_ms=milliseconds(done - phrase.end), chars=len(text))
-        if text and not self._closed.is_set():
+        if (text or self._listen_gate is not None) and not self._closed.is_set():
             self.turns.put(Turn(turn_id, speaker, phrase.start, phrase.end, text, done))
 
     def mark_shown(self, turn: Turn) -> None:
@@ -222,7 +244,7 @@ class CoachSession:
                          end_to_ui_ms=milliseconds(shown - turn.end))
 
     def _capture(self, speaker: str, factory, speakers: bool) -> None:
-        buffer = PhraseBuffer()
+        buffer = PhraseBuffer(pause_blocks=self._pause_blocks, max_phrase_blocks=self._max_phrase_blocks)
         opening = perf_counter()
         last_report = opening
         blocks = suppressed = 0
@@ -238,6 +260,8 @@ class CoachSession:
                     end = perf_counter()
                     if not block.size:
                         continue
+                    if self._listen_gate is not None and not self._listen_gate.is_set():
+                        continue
                     level = float(np.sqrt(np.mean(np.square(block))))
                     voiced = level >= MIN_RMS
                     blocks += 1
@@ -250,6 +274,8 @@ class CoachSession:
                         voiced = False
                     phrase = buffer.feed(block, voiced=voiced, block_end=end)
                     if phrase is not None:
+                        if self._listen_gate is not None:
+                            self._listen_gate.clear()
                         self.submit(speaker, phrase)
                     if end - last_report >= 5:
                         self.trace.write("capture_stats", speaker=speaker, blocks=blocks,

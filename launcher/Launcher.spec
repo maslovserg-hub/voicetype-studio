@@ -8,6 +8,14 @@ Build:
     venv\\Scripts\\pyinstaller launcher\\Launcher.spec
 """
 
+import os
+from pathlib import Path
+
+coach_zip = os.environ.get('VOICETYPE_COACH_BUNDLE')
+coach_data = [(str(Path(coach_zip).resolve()), '.')] if coach_zip else []
+if coach_zip and Path(coach_zip).name != 'coach-app.zip':
+    raise ValueError('VOICETYPE_COACH_BUNDLE must point to coach-app.zip')
+
 a = Analysis(
     ['launcher.py'],
     pathex=[],
@@ -17,7 +25,7 @@ a = Analysis(
         # main app uses, so the installer looks like the app it installs.
         ('../assets/icon.ico', 'assets'),
         ('../assets/icon_64.png', 'assets'),
-    ],
+    ] + coach_data,
     hiddenimports=[
         # IShellLinkW shortcut creation: WScript.Shell mangles Cyrillic
         # paths, so we go straight at the Unicode COM interface via
@@ -44,7 +52,7 @@ exe = EXE(
     a.binaries,
     a.datas,
     [],
-    name='VoiceTypeStudio-Setup',
+    name='VoiceTypeStudio-Coach-Setup' if coach_zip else 'VoiceTypeStudio-Setup',
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,

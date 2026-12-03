@@ -144,6 +144,7 @@ class App:
         self._about_window = None  # CTkToplevel | None
         self._live_keys_dialog = None  # CTkToplevel | None
         self._coach_window = None
+        self._electronic_coach_window = None
 
         self.tray = build_tray(
             on_open_transcriptor=self._open_transcriptor_safe,
@@ -151,6 +152,7 @@ class App:
             on_open_settings=self._open_settings_safe,
             on_open_live_subtitles=self._open_live_subtitles_safe,
             on_open_coach=self._open_coach_safe,
+            on_open_electronic_coach=self._open_electronic_coach_safe,
             on_about=self._open_about_safe,
         )
 
@@ -219,6 +221,9 @@ class App:
     def _open_coach_safe(self) -> None:
         self.root.after(0, self._open_coach)
 
+    def _open_electronic_coach_safe(self) -> None:
+        self.root.after(0, self._open_electronic_coach)
+
     def _open_about_safe(self) -> None:
         self.root.after(0, self._open_about)
 
@@ -282,6 +287,19 @@ class App:
             log_dir=config.data_dir / "logs" / "coach",
         )
         self._coach_window.lift()
+
+    def _open_electronic_coach(self) -> None:
+        if self._electronic_coach_window is not None and _winfo_alive(self._electronic_coach_window):
+            self._electronic_coach_window.lift()
+            return
+        from desktop.electronic_coach_window import ElectronicCoachWindow
+
+        self._electronic_coach_window = ElectronicCoachWindow(
+            self.root, asr_executor=self.asr_executor, bot_loop=self.bot_loop,
+            deepseek_key=self.settings.deepseek_api_key,
+            log_dir=config.data_dir / "logs" / "electronic-coach",
+        )
+        self._electronic_coach_window.lift()
 
     def _show_live_keys_dialog(self) -> None:
         existing = self._live_keys_dialog
@@ -393,6 +411,9 @@ class App:
         self._quitting = True
         if self._coach_window is not None and _winfo_alive(self._coach_window):
             self._coach_window.close()
+        electronic = getattr(self, "_electronic_coach_window", None)
+        if electronic is not None and _winfo_alive(electronic):
+            electronic.close()
         # Tearing the root down here triggers the ``finally`` in ``run``.
         try:
             self.root.quit()
@@ -435,6 +456,9 @@ class App:
         coach = getattr(self, "_coach_window", None)
         if coach is not None:
             coach.stop_session()
+        electronic = getattr(self, "_electronic_coach_window", None)
+        if electronic is not None:
+            electronic.stop_session()
 
         # 2. drain the asyncio loop
         try:

@@ -85,7 +85,8 @@ def test_main_spec_uses_onedir_not_onefile() -> None:
 
 def test_launcher_spec_produces_setup_exe() -> None:
     text = SPEC_LAUNCHER.read_text(encoding="utf-8")
-    assert "name='VoiceTypeStudio-Setup'" in text
+    assert "'VoiceTypeStudio-Setup'" in text
+    assert "'VoiceTypeStudio-Coach-Setup'" in text
     assert "console=False" in text
     # No COLLECT — single-file build.
     assert "COLLECT(" not in text
@@ -136,6 +137,29 @@ def test_launcher_pointer_file_lives_next_to_exe() -> None:
     spec.loader.exec_module(mod)
 
     assert os.path.dirname(mod.POINTER_FILE) == os.path.dirname(mod.EXE_PATH)
+
+
+def test_bundled_installer_replaces_app_and_preserves_model_pointer(tmp_path) -> None:
+    import importlib.util
+    from zipfile import ZipFile
+
+    spec = importlib.util.spec_from_file_location("launcher_mod", LAUNCHER_PY)
+    assert spec and spec.loader
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    install = tmp_path / "Studio"
+    install.mkdir()
+    (install / "VoiceTypeStudio.exe").write_bytes(b"old")
+    (install / "gigaam_cache_path.txt").write_text("D:/model", encoding="utf-8")
+    bundle = tmp_path / "coach.zip"
+    with ZipFile(bundle, "w") as archive:
+        archive.writestr("VoiceTypeStudio.exe", b"new")
+        archive.writestr("_internal/python312.dll", b"runtime")
+    mod._install_bundled_app(bundle, install)
+    assert (install / "VoiceTypeStudio.exe").read_bytes() == b"new"
+    assert (install / "gigaam_cache_path.txt").read_text(encoding="utf-8") == "D:/model"
+    backup, = tmp_path.glob("Studio.before-coach-*")
+    assert (backup / "VoiceTypeStudio.exe").read_bytes() == b"old"
 
 
 def test_launcher_model_present_requires_both_files(tmp_path) -> None:
