@@ -65,6 +65,13 @@ logs/
 *.pt
 *.bin
 *.safetensors
+*.onnx
+*.tar.bz2
+
+# Rust PoC & v2 build & models
+poc-rust/target/
+poc-rust/models/
+v2/target/
 
 # IDE
 .vscode/

@@ -1,0 +1,9 @@
+[package]
+name = "voicetype-rust-poc"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+sherpa-onnx = "2"
+hound = "3.5"
+sysinfo = "0.33"
