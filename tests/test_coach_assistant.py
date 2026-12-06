@@ -47,45 +47,23 @@ def test_local_recognition_records_stages_without_transcript(tmp_path):
     assert events["turn_shown"]["end_to_ui_ms"] >= events["asr_finished"]["end_to_result_ms"]
 
 
-def test_question_shows_actual_client_evidence_and_rejects_other_turns():
-    from core.coach_session import Turn
-    from core.coach_suggestions import format_question
+def test_coach_history_updates_one_session_and_preserves_transcriber_history(monkeypatch, tmp_path):
+    from core import history
 
-    turns = [Turn(1, "coach", 0, 1, "Что важнее?"), Turn(2, "client", 1, 2, "Хочу делегировать.")]
-    suggestion = format_question('{"question":"Что можно передать первым?","turn_id":2,"technique":"step"}', turns)
-    assert suggestion.technique == "step"
-    assert suggestion.display() == (
-        "Что можно передать первым?\n\n[2] Клиент: Хочу делегировать."
-    )
-    for wrong_id in (1, 9):
-        with pytest.raises(ValueError):
-            format_question(json.dumps({"question": "Что дальше?", "turn_id": wrong_id, "technique": "step"}), turns)
+    monkeypatch.setattr(history, "_db_path", lambda: tmp_path / "history.db")
+    assert history.recent_coach_sessions() == []
+    assert history.get_coach_session("missing") is None
 
-
-def test_question_changes_technique_and_filters_a_repeated_wording():
-    from core.coach_session import Turn
-    from core.coach_suggestions import build_question_prompt, format_question
-
-    turns = [Turn(1, "client", 0, 1, "Хочу делегировать.")]
-    first = format_question('{"question":"Что можно передать первым?","turn_id":1,"technique":"step"}', turns)
-    history = [first]
-    prompt = build_question_prompt(history)
-    assert "Что можно передать первым?" in prompt
-    assert "конкретный эпизод" in prompt
-    assert "- step:" not in prompt
-    for payload in (
-        '{"question":"Что ещё можно передать?","turn_id":1,"technique":"step"}',
-        '{"question":"ЧТО МОЖНО ПЕРЕДАТЬ ПЕРВЫМ ?","turn_id":1,"technique":"alternatives"}',
-        '{"question":"Что для тебя значит делегировать?","turn_id":1,"technique":"invented"}',
-    ):
-        with pytest.raises(ValueError):
-            format_question(payload, turns, history)
-    following = format_question(
-        '{"question":"Вспомни последний случай. На каком этапе тебе захотелось вмешаться?",'
-        '"turn_id":1,"technique":"episode"}',
-        turns, history,
-    )
-    assert following.technique == "episode"
+    history.save_coach_session("a", "2026-12-06T12:00:00", "Музыка", "[1] Клиент: Музыка", "")
+    history.save_coach_session("b", "2026-12-06T12:05:00", "Работа", "[1] Клиент: Работа", "")
+    history.save_coach_session("a", "2026-12-06T12:00:00", "Музыка",
+                               "[1] Клиент: Музыка\n\n[2] Коуч: Что важно?", "Итоги сессии")
+    assert [row["id"] for row in history.recent_coach_sessions()] == ["b", "a"]
+    record = history.get_coach_session("a")
+    assert record["label"] == "Музыка"
+    assert record["transcript"].endswith("[2] Коуч: Что важно?")
+    assert record["recap"] == "Итоги сессии"
+    assert history.recent("desktop") == []
 
 
 def test_recap_references_real_turns():
@@ -100,7 +78,45 @@ def test_recap_references_real_turns():
         format_recap(json.dumps(payload), turns)
 
 
-def test_request_filters_repeated_technique_and_logs_outcome(monkeypatch, tmp_path):
+def test_fork_shows_direction_and_only_supported_distinct_moves():
+    from core.coach_session import Turn
+    from core.coach_suggestions import format_fork
+
+    turns = [
+        Turn(1, "client", 0, 1, "Хочу больше времени на музыку."),
+        Turn(2, "coach", 1, 2, "Как будешь обустраиваться?"),
+        Turn(3, "client", 2, 3, "Я ещё не решил, уезжать ли."),
+    ]
+    payload = {
+        "stage": "plan",
+        "focus": {"text": "Решает, стоит ли переезжать", "turn_id": 3, "quote": "не решил, уезжать ли"},
+        "options": [
+            {"move": "step", "text": "Что перевезёшь первым?", "turn_id": 3, "quote": "уезжать ли"},
+            {"move": "return", "text": "Как время на музыку влияет на выбор?",
+             "turn_id": 1, "quote": "больше времени на музыку"},
+            {"move": "develop", "text": "Что удерживает тебя здесь?",
+             "turn_id": 3, "quote": "не решил, уезжать ли"},
+            {"move": "develop", "text": "Что говорит в пользу переезда?",
+             "turn_id": 3, "quote": "уезжать ли"},
+            {"move": "clarify", "text": "Как будешь обустраиваться?", "turn_id": 2, "quote": "обустраиваться"},
+            {"move": "reflect", "text": "Переезд тебя пугает.", "turn_id": 3, "quote": "Переезд тебя пугает."},
+            {"move": "clarify", "text": "Что для тебя значит переезд?", "turn_id": 3, "quote": "уезжать ли"},
+        ],
+    }
+    fork = format_fork(json.dumps(payload), turns)
+    assert fork.stage == "explore"
+    assert [option.move for option in fork.options] == ["return", "develop"]
+    assert "Решает, стоит ли переезжать" in fork.display()
+    assert "больше времени на музыку» [1]" in fork.display()
+    assert "перевезёшь" not in fork.display()
+    refreshed = format_fork(json.dumps(payload), turns, fork.options)
+    assert [option.text for option in refreshed.options] == ["Что говорит в пользу переезда?"]
+    payload["focus"]["quote"] = "Я уже решил."
+    with pytest.raises(ValueError):
+        format_fork(json.dumps(payload), turns)
+
+
+def test_request_shows_a_fork_in_one_call_and_logs_no_transcript(monkeypatch, tmp_path):
     from time import perf_counter
 
     from core import coach_suggestions
@@ -123,13 +139,18 @@ def test_request_filters_repeated_technique_and_logs_outcome(monkeypatch, tmp_pa
             pass
 
         async def json(self):
-            reply = {"question": "Что можно попробовать завтра?", "turn_id": 1, "technique": "step"}
+            reply = {
+                "stage": "explore",
+                "focus": {"text": "Хочет раньше начинать отчёт", "turn_id": 1, "quote": "откладывать отчёт"},
+                "options": [{"move": "develop", "text": "Когда начинать было проще?",
+                             "turn_id": 1, "quote": "откладывать отчёт"}],
+            }
             return {"choices": [{"message": {"content": json.dumps(reply)}}]}
 
     def run_request(history):
         request = coach_suggestions.request_suggestion(
             "question", turns, "test-key", trace, len(prompt) + 1, perf_counter(),
-            question_history=history,
+            option_history=history,
         )
         # Every await is backed by an immediate local double. No sockets or
         # Windows event loop are needed to exercise the request path.
@@ -142,13 +163,12 @@ def test_request_filters_repeated_technique_and_logs_outcome(monkeypatch, tmp_pa
     trace = SessionTrace(tmp_path)
 
     first = run_request(())
-    assert first.technique == "step"
-    assert run_request((first,)) == coach_suggestions.NO_NEW_QUESTION
-    assert first.question in prompt[1]
-    assert "- step:" not in prompt[1]
+    assert first.options[0].move == "develop"
+    assert len(prompt) == 1
+    assert not run_request(first.options).options
+    assert first.options[0].text in prompt[1]
     log = trace.path.read_text(encoding="utf-8")
-    assert '"event": "question_rejected"' in log
-    assert first.question not in log and turns[0].text not in log
+    assert first.options[0].text not in log and turns[0].text not in log
 
 
 def test_tray_shows_coach_only_when_callback_is_configured():
@@ -162,3 +182,27 @@ def test_tray_shows_coach_only_when_callback_is_configured():
     new_menu = build_tray(**arguments, on_open_coach=noop).menu.items
     assert "Помощник коуча" not in [item.text for item in old_menu]
     assert "Помощник коуча" in [item.text for item in new_menu]
+    assert "Электронный коуч" not in [item.text for item in new_menu]
+
+
+@pytest.mark.parametrize(("key", "speaker", "fork", "recap"), [
+    ("key", "client", "normal", "normal"),
+    ("key", "coach", "disabled", "normal"),
+    ("key", None, "disabled", "disabled"),
+    ("", "client", "disabled", "disabled"),
+])
+def test_coach_actions_need_turns_and_key_without_a_separate_toggle(key, speaker, fork, recap):
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    from core.coach_session import Turn
+    from desktop.coach_window import CoachWindow
+
+    window = SimpleNamespace(
+        _key=key, _turns=[Turn(1, speaker, 0, 1, "Реплика")] if speaker else [],
+        _capture_state="idle", _request=None, _history_visible=False,
+        _start=Mock(), _stop=Mock(), _speakers=Mock(), _question=Mock(), _recap=Mock(),
+    )
+    CoachWindow._update_controls(window)
+    window._question.configure.assert_called_once_with(state=fork)
+    window._recap.configure.assert_called_once_with(state=recap)

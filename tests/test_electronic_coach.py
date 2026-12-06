@@ -73,14 +73,45 @@ def test_coach_rejects_unspoken_step_and_can_retry(tmp_path):
     asyncio.run(run())
 
 
-def test_electronic_coach_has_its_own_tray_action():
-    from desktop.tray import build_tray
+def test_coach_keeps_talking_when_model_reuses_a_question_technique(tmp_path):
+    from core.electronic_coach import ElectronicCoach
 
-    icon = build_tray(on_open_transcriptor=lambda: None, on_quit=lambda: None,
-                      on_open_coach=lambda: None, on_open_electronic_coach=lambda: None)
-    labels = [item.text for item in icon.menu.items]
-    assert "Помощник коуча" in labels
-    assert "Электронный коуч" in labels
+    replies = iter((
+        ("Когда ты в последний раз всерьёз думал о переезде?", "episode"),
+        ("Вспомни, когда идея сменить город казалась серьёзной?", "episode"),
+        ("Что для тебя значит остаться?", "criterion"),
+        ("Что могло бы говорить в пользу того, чтобы остаться?", "alternatives"),
+    ))
+    contexts = []
+
+    async def model(prompt, context):
+        contexts.append(context)
+        question, technique = next(replies)
+        return {
+            "move": "question", "text": question, "technique": technique,
+            "goal": None, "insights": [], "next_step": None,
+        }
+
+    async def run():
+        coach = ElectronicCoach(tmp_path, model)
+        assert (await coach.respond("Хочу решить, стоит ли переезжать.")).move == "question"
+        fallback = await coach.respond("После поездки к друзьям.")
+        assert fallback.move == "pause" and "?" not in fallback.text
+        stock = await coach.respond("Но в моём городе сейчас интересная работа.")
+        assert stock.move == "pause" and "?" not in stock.text
+        fresh = await coach.respond("Мне важно найти время на свою музыку.")
+        assert fresh.move == "question" and "остаться" in fresh.text
+        assert "episode" in contexts[0]["question_techniques"]
+        assert "episode" not in contexts[1]["question_techniques"]
+        assert "alternatives" in contexts[1]["question_techniques"]
+        assert [turn["turn_id"] for turn in contexts[3]["client_turns"]] == [1, 2, 3, 4]
+        rows = [json.loads(line) for line in coach.trace.path.read_text(encoding="utf-8").splitlines()]
+        assert [row["technique"] for row in rows if row["event"] == "coach_turn_ready"] == [
+            "episode", "listening", "listening", "alternatives",
+        ]
+        assert [row["request_id"] for row in rows if row["event"] == "coach_question_filtered"] == [2, 3]
+
+    asyncio.run(run())
 
 
 def test_coach_distinguishes_stop_request_from_mention():

@@ -681,7 +681,7 @@ def run_installer() -> None:
                 if _studio_running():
                     win.after(0, status_var.set, "Закройте VoiceType Studio через трей и запустите установщик снова.")
                     return
-                win.after(0, set_progress, 0.4, "Устанавливаю сборку с электронным коучем…")
+                win.after(0, set_progress, 0.4, "Устанавливаю сборку с помощником коуча…")
                 _install_bundled_app(bundle, Path(INSTALL_DIR))
             elif not already_installed():
                 _download_app_zip(set_progress, status_var, win)

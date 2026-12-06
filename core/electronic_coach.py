@@ -11,11 +11,17 @@ from time import perf_counter
 import aiohttp
 
 from .coach_session import SessionTrace, milliseconds
-from .coach_suggestions import API_URL, MODEL
+from .coach_suggestions import API_URL, MODEL, QUESTION_TECHNIQUES
 from .http import client_session
 
 MODELS = {"Flash": MODEL, "V4 Pro": "deepseek-v4-pro"}
 OPENING = "С чем ты хочешь разобраться сегодня?"
+QUESTION_FALLBACK = "Если хочется, можешь добавить то, что сейчас кажется важным."
+GENERIC_QUESTION = re.compile(
+    r"\bчто\s+(?:это\s+(?:для тебя\s+)?(?:значит|означает)|"
+    r"для тебя\s+(?:значит|означает)|(?:значит|означает)\s+(?:это\s+)?для тебя)\b",
+    re.IGNORECASE,
+)
 MAX_MESSAGE_CHARS = 4000
 RECENT_TURNS = 20
 STOP_REQUEST = re.compile(
@@ -51,7 +57,10 @@ SESSION_PROMPT = """Ты ведёшь текстовый коучинговый 
 сменил тему, сверяй её с ним. Возвращай goal только когда клиент сам ясно назвал, что хочет
 прояснить или получить от разговора. Выбирай ход по ситуации. Если решение ещё не принято,
 исследуй выбор и сомнения, не переходи к плану исполнения. Уважай паузу и просьбу закончить.
-Не перефразируй уже заданный вопрос. Ход finish разрешён только при finishing=true,
+Не перефразируй уже заданный вопрос и не используй шаблон «Что это для тебя значит?».
+Для хода question верни поле technique с кодом из question_techniques и задай вопрос
+по этой технике. Если подходящей техники нет, отрази услышанное или дай паузу.
+Ход finish разрешён только при finishing=true,
 и при finishing=true он обязателен. Цитаты копируй дословно из реплик клиента.
 На завершении insights — до трёх уже высказанных прояснений, next_step — только
 конкретное действие, которое клиент сам однозначно выбрал; сомнения, обсуждаемые
@@ -147,10 +156,13 @@ class ElectronicCoach:
             entry["turn_id"]: entry["text"] for entry in dialogue if entry["role"] == "client"
         }
         goal = asdict(self._goal) if self._goal else None
+        recent_questions = [entry["technique"] for entry in self._dialogue if "technique" in entry][-2:]
+        techniques = {key: guide for key, (_, guide) in QUESTION_TECHNIQUES.items()
+                      if key != "goal" and key not in recent_questions}
         self.trace.write("coach_turn_requested", turn_id=turn_id, request_id=self._request_id, finishing=finishing,
                          stage="exploration" if goal else "contract", model=self._model_name)
         result = await self._generate(SESSION_PROMPT, {
-            "finishing": finishing, "goal": goal, "dialogue": dialogue,
+            "finishing": finishing, "goal": goal, "dialogue": dialogue, "question_techniques": techniques,
             "client_turns": [{"turn_id": key, "text": value} for key, value in eligible.items()],
         })
         if not isinstance(result, dict):
@@ -161,11 +173,24 @@ class ElectronicCoach:
         if not isinstance(reply, str) or not reply.strip() or len(reply) > 800:
             raise ValueError("Invalid coaching reply")
         reply = reply.strip()
-        if reply.count("?") > 1 or (move in {"reflect", "pause", "finish"} and "?" in reply):
-            raise ValueError("Invalid question for this move")
-        if not finishing and any(entry["role"] == "coach" and entry["text"].casefold() == reply.casefold()
-                                 for entry in self._dialogue):
-            raise ValueError("Repeated coaching reply")
+        repeated = not finishing and any(
+            entry["role"] == "coach" and entry["text"].casefold() == reply.casefold()
+            for entry in self._dialogue
+        )
+        question_technique = None
+        if move == "question":
+            candidate = result.get("technique")
+            if (isinstance(candidate, str) and candidate in techniques and reply.count("?") == 1
+                    and reply.endswith("?") and not repeated and not GENERIC_QUESTION.search(reply)):
+                question_technique = candidate
+            else:
+                self.trace.write("coach_question_filtered", turn_id=turn_id, request_id=self._request_id)
+                move, reply = "pause", QUESTION_FALLBACK
+        else:
+            if reply.count("?") > 1 or (move in {"reflect", "pause", "finish"} and "?" in reply):
+                raise ValueError("Invalid question for this move")
+            if repeated:
+                raise ValueError("Repeated coaching reply")
         proposed_goal = _evidence(result.get("goal"), eligible)
         insights_data = result.get("insights")
         if not isinstance(insights_data, list) or len(insights_data) > 3:
@@ -185,10 +210,15 @@ class ElectronicCoach:
         # text cannot present ungrounded decisions as agreed facts.
         if finishing:
             reply = "Спасибо за разговор. На этом остановимся."
-        self._dialogue.append({"role": "coach", "text": reply})
+        coach_turn = {"role": "coach", "text": reply}
+        if question_technique is not None:
+            coach_turn["technique"] = question_technique
+        self._dialogue.append(coach_turn)
         self.finished = finishing
-        technique = MOVES[move][0]
-        source = SOURCES[technique]
+        technique = question_technique or MOVES[move][0]
+        source = SOURCES[MOVES[move][0]]
+        if question_technique is not None:
+            source = f"{source} · {QUESTION_TECHNIQUES[question_technique][0]}"
         self.trace.write("coach_turn_ready", turn_id=turn_id, request_id=self._request_id,
                          move=move, technique=technique,
                          source=source, stage="finished" if finishing else (

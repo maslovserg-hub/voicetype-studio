@@ -61,7 +61,45 @@ def _connect() -> sqlite3.Connection:
         )
         """
     )
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS coach_sessions (
+            id              TEXT PRIMARY KEY NOT NULL,
+            created_at      TEXT NOT NULL,
+            label           TEXT NOT NULL,
+            transcript      TEXT NOT NULL,
+            recap           TEXT NOT NULL
+        )
+        """
+    )
     return conn
+
+
+def save_coach_session(session_id: str, created_at: str, label: str, transcript: str, recap: str) -> None:
+    """Keep the latest transcript and requested recap under one session ID."""
+    with closing(_connect()) as conn, conn:
+        conn.execute(
+            """INSERT INTO coach_sessions (id, created_at, label, transcript, recap)
+               VALUES (?, ?, ?, ?, ?)
+               ON CONFLICT(id) DO UPDATE SET
+                   label = excluded.label, transcript = excluded.transcript, recap = excluded.recap""",
+            (session_id, created_at, label, transcript, recap),
+        )
+
+
+def recent_coach_sessions() -> list[dict]:
+    with closing(_connect()) as conn:
+        conn.row_factory = sqlite3.Row
+        return [dict(row) for row in conn.execute(
+            "SELECT id, created_at, label FROM coach_sessions ORDER BY created_at DESC, rowid DESC"
+        )]
+
+
+def get_coach_session(session_id: str) -> dict | None:
+    with closing(_connect()) as conn:
+        conn.row_factory = sqlite3.Row
+        row = conn.execute("SELECT * FROM coach_sessions WHERE id = ?", (session_id,)).fetchone()
+        return dict(row) if row is not None else None
 
 
 def add(user_id: str, source_label: str, source: str, segments: List[Segment]) -> int:
