@@ -226,7 +226,7 @@ pub fn type_text(text: &str, target_hwnd: isize) {
 
     for (idx, ch) in full.chars().enumerate() {
         if idx > 0 {
-            thread::sleep(Duration::from_millis(22));
+            thread::sleep(Duration::from_millis(14));
         }
         if unsafe { GetForegroundWindow() } != target {
             log::info!("Focus changed during typing, stopping.");

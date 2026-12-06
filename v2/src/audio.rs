@@ -8,7 +8,7 @@ use std::time::Duration;
 pub const SAMPLE_RATE: u32 = 16_000;
 pub const BLOCKSIZE: usize = 1600; // 100 ms @ 16 kHz
 pub const SILENCE_TH: f32 = 0.004;
-pub const SILENCE_BLK: usize = 12; // 1.2 s of silence -> flush
+pub const SILENCE_BLK: usize = 8; // 0.8 s of silence -> flush
 pub const MAX_BLOCKS: usize = 150; // 15 s max per utterance
 const WATCHDOG_INTERVAL: Duration = Duration::from_secs(2);
 const WATCHDOG_BACKOFF_MAX: Duration = Duration::from_secs(10);

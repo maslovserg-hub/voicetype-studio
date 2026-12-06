@@ -135,7 +135,7 @@ fn main() {
                 let st2 = st_hk.clone();
                 let ov2 = ov_hk.clone();
                 thread::spawn(move || {
-                    thread::sleep(Duration::from_millis(400));
+                    thread::sleep(Duration::from_millis(150));
                     if !st2.cancelled.load(Ordering::SeqCst) {
                         st2.flush();
                     } else {
