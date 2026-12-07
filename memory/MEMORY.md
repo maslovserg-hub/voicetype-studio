@@ -11,3 +11,4 @@
 - [Session state 2026-10-10](project_session_2026-10-10.md) — v1.0.10: диктовка выкидывает «э-э-э/эм/мм/а-а» (ну/вот не трогаем); SpeechKit-защита в релизе
 - [Session state 2026-10-15](project_session_2026-10-15.md) — v1.0.11: «Живые субтитры» в трее, ключи Deepgram/DeepSeek в Настройках, трей без заголовка; перед СБОРКОЙ git fetch
 - [Диктовка и Punto Switcher, 2026-12-03](project_session_2026-12-03.md) — сохранить плавный набор по словам, сравнить v1.0.11 и v1.0.12 с включённым Punto на другом ПК
+- [Session state 2026-12-07](project_session_2026-12-07.md) — v2 Rust: фикс распаковки ONNX (bzip2-rs + tar) и MessageBoxW при ошибке (запушено в main, нужен cargo build --release на ПК с Rust); на этом ПК нет Rust/MSVC, план офлайн-переноса
