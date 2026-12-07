@@ -41,6 +41,16 @@ impl StreamSession {
     }
 }
 
+/// The app has no console and no window at startup, so fatal errors must be
+/// shown in a dialog; otherwise the process just silently disappears.
+fn show_fatal_error(text: &str) {
+    use windows::core::{w, HSTRING};
+    use windows::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONERROR, MB_OK};
+    unsafe {
+        MessageBoxW(None, &HSTRING::from(text), w!("VoiceType Studio"), MB_OK | MB_ICONERROR);
+    }
+}
+
 fn main() {
     let cfg = config::AppConfig::load();
     logging::init(&cfg.data_dir.join("voicetype.log"));
@@ -56,6 +66,7 @@ fn main() {
             Ok(pair) => pair,
             Err(e) => {
                 log::error!("Failed to download GigaAM ONNX model: {e}");
+                show_fatal_error(&format!("Не удалось подготовить модель распознавания.\n\n{e}\n\nЛог: {}", cfg.data_dir.join("voicetype.log").display()));
                 std::process::exit(1);
             }
         },
@@ -63,7 +74,14 @@ fn main() {
 
     log::info!("Loading GigaAM ONNX from {:?}", model_path);
     let asr_engine = Arc::new(
-        asr::AsrEngine::load(&model_path, &tokens_path).expect("Failed to initialize ASR engine"),
+        match asr::AsrEngine::load(&model_path, &tokens_path) {
+            Ok(engine) => engine,
+            Err(e) => {
+                log::error!("Failed to initialize ASR engine: {e:?}");
+                show_fatal_error(&format!("Не удалось загрузить модель распознавания из\n{}\n\n{e:?}", model_path.display()));
+                std::process::exit(1);
+            }
+        },
     );
 
     let target_hwnd = Arc::new(AtomicIsize::new(0));
