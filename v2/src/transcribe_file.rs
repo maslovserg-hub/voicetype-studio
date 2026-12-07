@@ -4,6 +4,7 @@ use std::fs;
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const TARGET_SR: u32 = 16_000;
@@ -15,6 +16,7 @@ pub fn transcribe_file<F>(
     asr: &AsrEngine,
     input_path: &Path,
     temp_dir: &Path,
+    cancel_flag: &AtomicBool,
     mut on_progress: F,
 ) -> Result<Vec<Segment>, String>
 where
@@ -23,9 +25,12 @@ where
     if !input_path.is_file() {
         return Err(format!("Файл не найден: {}", input_path.display()));
     }
+    if cancel_flag.load(Ordering::SeqCst) {
+        return Err("Остановлено пользователем".to_string());
+    }
 
     let (samples, sr, cleanup_wav) = load_or_convert_wav(input_path, temp_dir)?;
-    let res = transcribe_samples(asr, &samples, sr, &mut on_progress);
+    let res = transcribe_samples(asr, &samples, sr, cancel_flag, &mut on_progress);
 
     if let Some(tmp) = cleanup_wav {
         let _ = fs::remove_file(tmp);
@@ -127,6 +132,7 @@ fn transcribe_samples<F>(
     asr: &AsrEngine,
     samples: &[f32],
     sr: u32,
+    cancel_flag: &AtomicBool,
     on_progress: &mut F,
 ) -> Result<Vec<Segment>, String>
 where
@@ -140,6 +146,9 @@ where
     let mut segments = Vec::with_capacity(total_chunks);
 
     for (idx, chunk) in samples.chunks(chunk_len).enumerate() {
+        if cancel_flag.load(Ordering::SeqCst) {
+            return Err("Остановлено пользователем".to_string());
+        }
         let start = (idx * chunk_len) as f64 / sr as f64;
         let end = (idx * chunk_len + chunk.len()) as f64 / sr as f64;
         let text = asr.transcribe(chunk, sr);

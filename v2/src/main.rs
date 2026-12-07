@@ -46,6 +46,7 @@ struct AppState {
     cfg: config::AppConfig,
     asr: Arc<asr::AsrEngine>,
     settings: Arc<RwLock<settings::Settings>>,
+    cancel_tr: Arc<std::sync::atomic::AtomicBool>,
 }
 
 #[derive(Serialize)]
@@ -57,8 +58,58 @@ struct FormattedTranscript {
 
 #[derive(Clone, Serialize)]
 struct ProgressPayload {
-    done: usize,
-    total: usize,
+    percent: u32,
+    detail: String,
+}
+
+#[tauri::command]
+fn cancel_transcription(state: State<'_, AppState>) {
+    state.cancel_tr.store(true, Ordering::SeqCst);
+}
+
+#[tauri::command]
+fn save_text_file(path: String, content: String) -> Result<(), String> {
+    std::fs::write(&path, content).map_err(|e| format!("Не удалось сохранить файл: {e}"))
+}
+
+#[tauri::command]
+async fn download_url(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    url: String,
+) -> Result<String, String> {
+    let cfg = state.cfg.clone();
+    let dl_dir_setting = state.settings.read().unwrap().download_dir.trim().to_string();
+
+    tauri::async_runtime::spawn_blocking(move || {
+        let _ = app.emit(
+            "transcribe-progress",
+            ProgressPayload {
+                percent: 20,
+                detail: "Скачивание файла…".to_string(),
+            },
+        );
+        let target_dir = if !dl_dir_setting.is_empty() {
+            PathBuf::from(dl_dir_setting)
+        } else {
+            std::env::var("USERPROFILE")
+                .map(|p| PathBuf::from(p).join("Downloads"))
+                .unwrap_or_else(|_| cfg.data_dir.join("downloads"))
+        };
+        let (file_path, _title) = downloader::download_media_to_dir(&url, &cfg.data_dir, &target_dir)?;
+        let path_str = file_path.to_string_lossy().into_owned();
+        let _ = history::add_download(&cfg.history_db_path(), "desktop", &url, &path_str);
+        let _ = app.emit(
+            "transcribe-progress",
+            ProgressPayload {
+                percent: 100,
+                detail: "Скачивание завершено".to_string(),
+            },
+        );
+        Ok::<_, String>(path_str)
+    })
+    .await
+    .map_err(|e| format!("task join error: {e}"))?
 }
 
 #[tauri::command]
@@ -67,8 +118,10 @@ async fn transcribe_media(
     state: State<'_, AppState>,
     path: String,
 ) -> Result<FormattedTranscript, String> {
+    state.cancel_tr.store(false, Ordering::SeqCst);
     let asr = state.asr.clone();
     let cfg = state.cfg.clone();
+    let cancel = state.cancel_tr.clone();
     let input_path = PathBuf::from(&path);
     let label = input_path
         .file_name()
@@ -76,9 +129,23 @@ async fn transcribe_media(
         .unwrap_or_else(|| path.clone());
 
     let segments = tauri::async_runtime::spawn_blocking(move || {
+        let _ = app.emit(
+            "transcribe-progress",
+            ProgressPayload {
+                percent: 5,
+                detail: "Подготовка аудио…".to_string(),
+            },
+        );
         let temp_dir = cfg.data_dir.join("tmp");
-        let segs = transcribe_file::transcribe_file(&asr, &input_path, &temp_dir, |done, total| {
-            let _ = app.emit("transcribe-progress", ProgressPayload { done, total });
+        let segs = transcribe_file::transcribe_file(&asr, &input_path, &temp_dir, &cancel, |done, total| {
+            let pct = 10 + ((done * 90) / total.max(1)) as u32;
+            let _ = app.emit(
+                "transcribe-progress",
+                ProgressPayload {
+                    percent: pct.min(100),
+                    detail: format!("Распознавание: {done} из {total} ({pct}%)"),
+                },
+            );
         })?;
         let _ = history::add(&cfg.history_db_path(), "desktop", &label, &path, &segs);
         Ok::<_, String>(segs)
@@ -99,14 +166,38 @@ async fn transcribe_url(
     state: State<'_, AppState>,
     url: String,
 ) -> Result<FormattedTranscript, String> {
+    state.cancel_tr.store(false, Ordering::SeqCst);
     let asr = state.asr.clone();
     let cfg = state.cfg.clone();
+    let cancel = state.cancel_tr.clone();
 
     let segments = tauri::async_runtime::spawn_blocking(move || {
+        let _ = app.emit(
+            "transcribe-progress",
+            ProgressPayload {
+                percent: 10,
+                detail: "Скачивание аудио по ссылке…".to_string(),
+            },
+        );
         let temp_dir = cfg.data_dir.join("tmp");
-        let (downloaded, title) = downloader::download_audio_for_transcribe(&url, &temp_dir)?;
-        let res = transcribe_file::transcribe_file(&asr, &downloaded, &temp_dir, |done, total| {
-            let _ = app.emit("transcribe-progress", ProgressPayload { done, total });
+        let (downloaded, title) =
+            downloader::download_audio_for_transcribe(&url, &cfg.data_dir, &temp_dir)?;
+        let _ = app.emit(
+            "transcribe-progress",
+            ProgressPayload {
+                percent: 25,
+                detail: "Конвертация и распознавание…".to_string(),
+            },
+        );
+        let res = transcribe_file::transcribe_file(&asr, &downloaded, &temp_dir, &cancel, |done, total| {
+            let pct = 25 + ((done * 75) / total.max(1)) as u32;
+            let _ = app.emit(
+                "transcribe-progress",
+                ProgressPayload {
+                    percent: pct.min(100),
+                    detail: format!("Распознавание: {done} из {total} ({pct}%)"),
+                },
+            );
         });
         let _ = std::fs::remove_file(&downloaded);
         let segs = res?;
@@ -426,6 +517,7 @@ fn main() {
         cfg,
         asr: asr_engine,
         settings: loaded_settings,
+        cancel_tr: Arc::new(std::sync::atomic::AtomicBool::new(false)),
     };
 
     tauri::Builder::default()
@@ -434,6 +526,9 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             transcribe_media,
             transcribe_url,
+            download_url,
+            cancel_transcription,
+            save_text_file,
             summarize_transcript,
             check_updates,
             run_update,

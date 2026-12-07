@@ -79,6 +79,23 @@ pub fn add(
     Ok(conn.last_insert_rowid())
 }
 
+pub fn add_download(
+    db_path: &Path,
+    user_id: &str,
+    url: &str,
+    file_path: &str,
+) -> Result<i64, String> {
+    let now = chrono::Local::now().format("%Y-%m-%dT%H:%M:%S").to_string();
+    let conn = connect(db_path)?;
+    conn.execute(
+        "INSERT INTO downloads (user_id, url, file_path, created_at)
+         VALUES (?1, ?2, ?3, ?4)",
+        params![user_id, url, file_path, now],
+    )
+    .map_err(|e| format!("sqlite insert download failed: {e}"))?;
+    Ok(conn.last_insert_rowid())
+}
+
 pub fn recent(db_path: &Path, user_id: &str, limit: usize) -> Result<Vec<HistoryItem>, String> {
     let conn = connect(db_path)?;
     let mut stmt = conn
