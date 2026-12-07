@@ -4,21 +4,197 @@ mod asr;
 mod audio;
 mod autostart;
 mod config;
+mod downloader;
+mod history;
 mod hotkey;
 mod logging;
 mod model_dl;
 mod overlay;
+mod settings;
 mod single_instance;
-#[allow(dead_code)]
 mod streaming;
+mod summarizer;
 mod text_clean;
-mod tray;
+mod transcribe_file;
+mod updater;
 mod win_input;
 
+use serde::Serialize;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicIsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, RwLock};
 use std::thread;
 use std::time::Duration;
+use tauri::image::Image;
+use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+use tauri::{Emitter, Manager, State, WindowEvent};
+use windows::core::HSTRING;
+use windows::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONERROR, MB_OK};
+
+const ICON_PNG: &[u8] = include_bytes!("../../assets/icon_64.png");
+
+fn show_error_dialog(title: &str, message: &str) {
+    let t = HSTRING::from(title);
+    let m = HSTRING::from(message);
+    unsafe {
+        let _ = MessageBoxW(None, &m, &t, MB_OK | MB_ICONERROR);
+    }
+}
+
+struct AppState {
+    cfg: config::AppConfig,
+    asr: Arc<asr::AsrEngine>,
+    settings: Arc<RwLock<settings::Settings>>,
+}
+
+#[derive(Serialize)]
+struct FormattedTranscript {
+    plain: String,
+    timestamps: String,
+    srt: String,
+}
+
+#[derive(Clone, Serialize)]
+struct ProgressPayload {
+    done: usize,
+    total: usize,
+}
+
+#[tauri::command]
+async fn transcribe_media(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    path: String,
+) -> Result<FormattedTranscript, String> {
+    let asr = state.asr.clone();
+    let cfg = state.cfg.clone();
+    let input_path = PathBuf::from(&path);
+    let label = input_path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| path.clone());
+
+    let segments = tauri::async_runtime::spawn_blocking(move || {
+        let temp_dir = cfg.data_dir.join("tmp");
+        let segs = transcribe_file::transcribe_file(&asr, &input_path, &temp_dir, |done, total| {
+            let _ = app.emit("transcribe-progress", ProgressPayload { done, total });
+        })?;
+        let _ = history::add(&cfg.history_db_path(), "desktop", &label, &path, &segs);
+        Ok::<_, String>(segs)
+    })
+    .await
+    .map_err(|e| format!("task join error: {e}"))??;
+
+    Ok(FormattedTranscript {
+        plain: transcribe_file::format_plain(&segments),
+        timestamps: transcribe_file::format_timestamps(&segments),
+        srt: transcribe_file::format_srt(&segments),
+    })
+}
+
+#[tauri::command]
+async fn transcribe_url(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    url: String,
+) -> Result<FormattedTranscript, String> {
+    let asr = state.asr.clone();
+    let cfg = state.cfg.clone();
+
+    let segments = tauri::async_runtime::spawn_blocking(move || {
+        let temp_dir = cfg.data_dir.join("tmp");
+        let (downloaded, title) = downloader::download_audio_for_transcribe(&url, &temp_dir)?;
+        let res = transcribe_file::transcribe_file(&asr, &downloaded, &temp_dir, |done, total| {
+            let _ = app.emit("transcribe-progress", ProgressPayload { done, total });
+        });
+        let _ = std::fs::remove_file(&downloaded);
+        let segs = res?;
+        let _ = history::add(&cfg.history_db_path(), "desktop", &title, &url, &segs);
+        Ok::<_, String>(segs)
+    })
+    .await
+    .map_err(|e| format!("task join error: {e}"))??;
+
+    Ok(FormattedTranscript {
+        plain: transcribe_file::format_plain(&segments),
+        timestamps: transcribe_file::format_timestamps(&segments),
+        srt: transcribe_file::format_srt(&segments),
+    })
+}
+
+#[tauri::command]
+async fn summarize_transcript(
+    state: State<'_, AppState>,
+    text: String,
+) -> Result<String, String> {
+    let s = state.settings.read().unwrap().clone();
+    tauri::async_runtime::spawn_blocking(move || summarizer::summarize_text(&s, &text))
+        .await
+        .map_err(|e| format!("task join error: {e}"))?
+}
+
+#[derive(Serialize)]
+struct UpdateCheckResult {
+    current: String,
+    latest: String,
+    has_update: bool,
+}
+
+#[tauri::command]
+async fn check_updates() -> Result<UpdateCheckResult, String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        let (latest, has_update) = updater::check_latest_version()?;
+        Ok(UpdateCheckResult {
+            current: updater::CURRENT_VERSION.to_string(),
+            latest,
+            has_update,
+        })
+    })
+    .await
+    .map_err(|e| format!("task join error: {e}"))?
+}
+
+#[tauri::command]
+fn run_update(app: tauri::AppHandle) -> Result<(), String> {
+    updater::start_update()?;
+    app.exit(0);
+    Ok(())
+}
+
+#[tauri::command]
+fn get_history(state: State<'_, AppState>, limit: usize) -> Result<Vec<history::HistoryItem>, String> {
+    history::recent(&state.cfg.history_db_path(), "desktop", limit)
+}
+
+#[tauri::command]
+fn get_history_formatted(
+    state: State<'_, AppState>,
+    id: i64,
+) -> Result<FormattedTranscript, String> {
+    let segs = history::get_segments(&state.cfg.history_db_path(), id)?
+        .ok_or_else(|| format!("Запись #{id} не найдена"))?;
+    Ok(FormattedTranscript {
+        plain: transcribe_file::format_plain(&segs),
+        timestamps: transcribe_file::format_timestamps(&segs),
+        srt: transcribe_file::format_srt(&segs),
+    })
+}
+
+#[tauri::command]
+fn get_settings(state: State<'_, AppState>) -> settings::Settings {
+    state.settings.read().unwrap().clone()
+}
+
+#[tauri::command]
+fn save_settings(
+    state: State<'_, AppState>,
+    new_settings: settings::Settings,
+) -> Result<(), String> {
+    settings::save(&new_settings, &state.cfg.settings_path())?;
+    *state.settings.write().unwrap() = new_settings;
+    Ok(())
+}
 
 struct StreamSession {
     utterance_id: u64,
@@ -41,67 +217,29 @@ impl StreamSession {
     }
 }
 
-/// The app has no console and no window at startup, so fatal errors must be
-/// shown in a dialog; otherwise the process just silently disappears.
-fn show_fatal_error(text: &str) {
-    use windows::core::{w, HSTRING};
-    use windows::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONERROR, MB_OK};
-    unsafe {
-        MessageBoxW(None, &HSTRING::from(text), w!("VoiceType Studio"), MB_OK | MB_ICONERROR);
-    }
-}
-
-fn main() {
-    let cfg = config::AppConfig::load();
-    logging::init(&cfg.data_dir.join("voicetype.log"));
-
-    if !single_instance::acquire() {
-        log::info!("Already running, exiting.");
-        return;
-    }
-
-    let (model_path, tokens_path) = match cfg.find_onnx_model() {
-        Some(pair) => pair,
-        None => match model_dl::ensure_model_downloaded(&cfg.gigaam_cache_dir) {
-            Ok(pair) => pair,
-            Err(e) => {
-                log::error!("Failed to download GigaAM ONNX model: {e}");
-                show_fatal_error(&format!("Не удалось подготовить модель распознавания.\n\n{e}\n\nЛог: {}", cfg.data_dir.join("voicetype.log").display()));
-                std::process::exit(1);
-            }
-        },
-    };
-
-    log::info!("Loading GigaAM ONNX from {:?}", model_path);
-    let asr_engine = Arc::new(
-        match asr::AsrEngine::load(&model_path, &tokens_path) {
-            Ok(engine) => engine,
-            Err(e) => {
-                log::error!("Failed to initialize ASR engine: {e:?}");
-                show_fatal_error(&format!("Не удалось загрузить модель распознавания из\n{}\n\n{e:?}", model_path.display()));
-                std::process::exit(1);
-            }
-        },
-    );
-
+fn start_dictation_engine(
+    asr_engine: Arc<asr::AsrEngine>,
+    shared_settings: Arc<RwLock<settings::Settings>>,
+) {
     let target_hwnd = Arc::new(AtomicIsize::new(0));
-    let type_lock = Arc::new(Mutex::new(()));
+    let stream_session = Arc::new(Mutex::new(StreamSession::new()));
     let audio_state_holder: Arc<std::sync::OnceLock<Arc<audio::SharedAudioState>>> =
         Arc::new(std::sync::OnceLock::new());
 
-    // Smooth phrase flush callback (on 1.2s pause, 15s max, or Right Ctrl stop)
     let asr_for_flush = asr_engine.clone();
     let hwnd_for_flush = target_hwnd.clone();
     let state_for_flush = audio_state_holder.clone();
-    let lock_for_flush = type_lock.clone();
+    let session_for_flush = stream_session.clone();
+    let settings_for_flush = shared_settings.clone();
 
-    let flush_cb: audio::FlushCallback = Arc::new(move |_utt_id: u64, raw_audio: Vec<f32>| {
+    let flush_cb: audio::FlushCallback = Arc::new(move |utt_id: u64, raw_audio: Vec<f32>| {
         let trimmed = audio::trim_trailing_silence(&raw_audio);
         if trimmed.len() < (audio::SAMPLE_RATE as f32 * 0.3) as usize {
             return;
         }
         let norm = audio::normalize(trimmed);
-        let _guard = lock_for_flush.lock().unwrap();
+        let mut sess = session_for_flush.lock().unwrap();
+        sess.ensure_utterance(utt_id);
 
         let raw_text = asr_for_flush.transcribe(&norm, audio::SAMPLE_RATE);
         let cleaned = text_clean::clean_dictation_text(&raw_text);
@@ -111,19 +249,86 @@ fn main() {
             .unwrap_or(false);
         let hwnd = hwnd_for_flush.load(Ordering::SeqCst);
 
-        log::info!(
-            "dictation clean={:?} cancelled={} hwnd={}",
-            cleaned,
-            cancelled,
-            hwnd
-        );
-        if !cleaned.is_empty() && !cancelled {
-            win_input::type_text(&cleaned, hwnd);
+        let (mode, delay_ms) = {
+            let s = settings_for_flush.read().unwrap();
+            (s.dictation_mode.clone(), s.typing_delay_ms)
+        };
+
+        let to_type = if mode == settings::DictationMode::Streaming {
+            sess.agreement.finalize(&cleaned)
+        } else {
+            sess.agreement.reset();
+            if cleaned.is_empty() {
+                None
+            } else {
+                Some(cleaned)
+            }
+        };
+
+        if let Some(text) = to_type {
+            log::info!("dictation emit={:?} mode={:?} cancelled={}", text, mode, cancelled);
+            if !text.is_empty() && !cancelled {
+                let cadence = match mode {
+                    settings::DictationMode::Instant => None,
+                    settings::DictationMode::Smooth | settings::DictationMode::Streaming => {
+                        Some(delay_ms)
+                    }
+                };
+                win_input::type_text(&text, hwnd, cadence);
+            }
         }
     });
 
     let audio_state = Arc::new(audio::SharedAudioState::new(flush_cb));
     let _ = audio_state_holder.set(audio_state.clone());
+
+    // Live streaming worker (active only when dictation_mode == Streaming)
+    {
+        let st = audio_state.clone();
+        let asr_live = asr_engine.clone();
+        let sess_live = stream_session.clone();
+        let hwnd_live = target_hwnd.clone();
+        let settings_live = shared_settings.clone();
+        thread::Builder::new()
+            .name("live-streaming".into())
+            .spawn(move || loop {
+                thread::sleep(Duration::from_millis(750));
+                let (is_streaming, delay_ms) = {
+                    let s = settings_live.read().unwrap();
+                    (
+                        s.dictation_mode == settings::DictationMode::Streaming,
+                        s.typing_delay_ms,
+                    )
+                };
+                if !is_streaming {
+                    continue;
+                }
+                let Some((utt_id, raw_audio)) = st.snapshot_audio() else {
+                    continue;
+                };
+                if st.cancelled.load(Ordering::SeqCst) {
+                    continue;
+                }
+                let norm = audio::normalize(raw_audio);
+                let mut sess = sess_live.lock().unwrap();
+                if st.utterance_id.load(Ordering::SeqCst) != utt_id
+                    || !st.recording.load(Ordering::SeqCst)
+                {
+                    continue;
+                }
+                sess.ensure_utterance(utt_id);
+                let raw_text = asr_live.transcribe(&norm, audio::SAMPLE_RATE);
+                let cleaned = text_clean::clean_dictation_text(&raw_text);
+                if st.cancelled.load(Ordering::SeqCst) {
+                    continue;
+                }
+                if let Some(chunk) = sess.agreement.update_partial(&cleaned) {
+                    let hwnd = hwnd_live.load(Ordering::SeqCst);
+                    win_input::type_text(&chunk, hwnd, Some(delay_ms));
+                }
+            })
+            .expect("Failed to spawn live-streaming thread");
+    }
 
     let level_bits = Arc::new(std::sync::atomic::AtomicU32::new(0));
     let overlay = Arc::new(overlay::spawn_overlay(level_bits.clone()));
@@ -173,7 +378,143 @@ fn main() {
             }
         }
     }));
+}
 
-    log::info!("VoiceType Studio v2 (Live Streaming Dictation) ready in system tray.");
-    tray::run_tray_loop();
+fn main() {
+    let cfg = config::AppConfig::load();
+    logging::init(&cfg.data_dir.join("voicetype.log"));
+
+    if !single_instance::acquire() {
+        log::info!("Already running, exiting.");
+        return;
+    }
+
+    let (model_path, tokens_path) = match cfg.find_onnx_model() {
+        Some(pair) => pair,
+        None => match model_dl::ensure_model_downloaded(&cfg.gigaam_cache_dir) {
+            Ok(pair) => pair,
+            Err(e) => {
+                log::error!("Failed to download GigaAM ONNX model: {e}");
+                show_error_dialog(
+                    "VoiceType Studio — ошибка загрузки модели",
+                    &format!(
+                        "Не удалось скачать или распаковать модель GigaAM:\n\n{e}\n\nПодробности в логе: {}",
+                        cfg.data_dir.join("voicetype.log").display()
+                    ),
+                );
+                std::process::exit(1);
+            }
+        },
+    };
+
+    log::info!("Loading GigaAM ONNX from {:?}", model_path);
+    let asr_engine = match asr::AsrEngine::load(&model_path, &tokens_path) {
+        Ok(engine) => Arc::new(engine),
+        Err(e) => {
+            log::error!("Failed to initialize ASR engine: {e}");
+            show_error_dialog("VoiceType Studio — ошибка запуска", &e);
+            std::process::exit(1);
+        }
+    };
+
+    let loaded_settings = Arc::new(RwLock::new(settings::load(&cfg.settings_path())));
+
+    // Start background dictation engine (Right Ctrl + overlay + mic watchdog)
+    start_dictation_engine(asr_engine.clone(), loaded_settings.clone());
+
+    let app_state = AppState {
+        cfg,
+        asr: asr_engine,
+        settings: loaded_settings,
+    };
+
+    tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .manage(app_state)
+        .invoke_handler(tauri::generate_handler![
+            transcribe_media,
+            transcribe_url,
+            summarize_transcript,
+            check_updates,
+            run_update,
+            get_history,
+            get_history_formatted,
+            get_settings,
+            save_settings
+        ])
+        .setup(|app| {
+            let open_item = MenuItem::with_id(app, "open", "Транскриптор", true, None::<&str>)?;
+            let autostart_item = CheckMenuItem::with_id(
+                app,
+                "autostart",
+                "Автозапуск с Windows",
+                true,
+                autostart::is_enabled(),
+                None::<&str>,
+            )?;
+            let quit_item = MenuItem::with_id(app, "quit", "Выход", true, None::<&str>)?;
+            let sep1 = PredefinedMenuItem::separator(app)?;
+            let sep2 = PredefinedMenuItem::separator(app)?;
+
+            let menu = Menu::with_items(app, &[&open_item, &sep1, &autostart_item, &sep2, &quit_item])?;
+            let icon = Image::from_bytes(ICON_PNG)?;
+
+            let autostart_clone = autostart_item.clone();
+            let first_show = Arc::new(std::sync::atomic::AtomicBool::new(true));
+            let first_show_menu = first_show.clone();
+            let first_show_click = first_show.clone();
+            TrayIconBuilder::new()
+                .icon(icon)
+                .tooltip("VoiceType Studio")
+                .menu(&menu)
+                .show_menu_on_left_click(false)
+                .on_menu_event(move |app, event| match event.id.as_ref() {
+                    "open" => {
+                        if let Some(win) = app.get_webview_window("main") {
+                            if first_show_menu.swap(false, Ordering::SeqCst) {
+                                let _ = win.center();
+                            }
+                            let _ = win.show();
+                            let _ = win.set_focus();
+                        }
+                    }
+                    "autostart" => {
+                        let enabled = autostart::toggle();
+                        let _ = autostart_clone.set_checked(enabled);
+                    }
+                    "quit" => {
+                        app.exit(0);
+                    }
+                    _ => {}
+                })
+                .on_tray_icon_event(move |tray, event| {
+                    if let TrayIconEvent::Click {
+                        button: MouseButton::Left,
+                        button_state: MouseButtonState::Up,
+                        ..
+                    } = event
+                    {
+                        let app = tray.app_handle();
+                        if let Some(win) = app.get_webview_window("main") {
+                            if first_show_click.swap(false, Ordering::SeqCst) {
+                                let _ = win.center();
+                            }
+                            let _ = win.show();
+                            let _ = win.set_focus();
+                        }
+                    }
+                })
+                .build(app)?;
+
+            Ok(())
+        })
+        .on_window_event(|window, event| {
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                // Hide to tray instead of quitting so dictation keeps running
+                api.prevent_close();
+                let _ = window.hide();
+            }
+        })
+        .run(tauri::generate_context!())
+        .expect("error while running VoiceType Studio");
 }

@@ -9,10 +9,11 @@ use windows::Win32::Graphics::Gdi::{
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DispatchMessageW, GetMessageW, GetSystemMetrics,
-    PostMessageW, RegisterClassW, SetLayeredWindowAttributes, SetTimer, ShowWindow,
-    TranslateMessage, LWA_ALPHA, LWA_COLORKEY, MSG, SM_CXSCREEN, SM_CYSCREEN, SW_HIDE,
-    SW_SHOWNOACTIVATE, WM_APP, WM_LBUTTONDOWN, WM_NCLBUTTONDOWN, WM_PAINT, WM_TIMER, WNDCLASSW,
-    WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    PostMessageW, RegisterClassW, SetLayeredWindowAttributes, SetTimer, SetWindowPos, ShowWindow,
+    TranslateMessage, HWND_TOPMOST, LWA_ALPHA, LWA_COLORKEY, MSG, SM_CXSCREEN, SM_CYSCREEN,
+    SWP_NOACTIVATE, SW_HIDE, SW_SHOWNOACTIVATE, WM_APP, WM_LBUTTONDOWN, WM_NCLBUTTONDOWN,
+    WM_PAINT, WM_TIMER, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+    WS_EX_TOPMOST, WS_POPUP,
 };
 
 const W: i32 = 72;
@@ -32,6 +33,7 @@ const COLOR_GRAY: COLORREF = COLORREF(0x00603A3A); // #3a3a60
 
 struct OverlayState {
     active: AtomicBool,
+    user_moved: AtomicBool,
     level_bits: Arc<AtomicU32>,
     phase_bits: AtomicU32,
 }
@@ -73,6 +75,13 @@ unsafe extern "system" fn wnd_proc(
         WM_OVERLAY_SHOW => {
             if let Some(st) = OVERLAY_STATE.get() {
                 st.active.store(true, Ordering::Relaxed);
+                if !st.user_moved.load(Ordering::Relaxed) {
+                    let sw = GetSystemMetrics(SM_CXSCREEN);
+                    let sh = GetSystemMetrics(SM_CYSCREEN);
+                    let x = (sw - W) / 2;
+                    let y = sh - H - 64;
+                    let _ = SetWindowPos(hwnd, HWND_TOPMOST, x, y, W, H, SWP_NOACTIVATE);
+                }
             }
             let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
             let _ = InvalidateRect(hwnd, None, false);
@@ -96,6 +105,9 @@ unsafe extern "system" fn wnd_proc(
             LRESULT(0)
         }
         WM_LBUTTONDOWN => {
+            if let Some(st) = OVERLAY_STATE.get() {
+                st.user_moved.store(true, Ordering::Relaxed);
+            }
             // Allow dragging the overlay pill
             let _ = PostMessageW(hwnd, WM_NCLBUTTONDOWN, WPARAM(HTCAPTION), LPARAM(0));
             LRESULT(0)
@@ -160,6 +172,7 @@ unsafe extern "system" fn wnd_proc(
 pub fn spawn_overlay(level_bits: Arc<AtomicU32>) -> OverlayHandle {
     let st = Arc::new(OverlayState {
         active: AtomicBool::new(false),
+        user_moved: AtomicBool::new(false),
         level_bits,
         phase_bits: AtomicU32::new(0.0f32.to_bits()),
     });

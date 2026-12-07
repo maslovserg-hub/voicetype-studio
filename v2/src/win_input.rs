@@ -198,10 +198,11 @@ fn send_ctrl_v() {
     }
 }
 
-/// Inserts text character-by-character via Clipboard + Ctrl+V with a 12 ms cadence:
-/// silky-smooth typing feel while staying 100% immune to Punto Switcher.
-/// Preserves and restores the user's previous clipboard text.
-pub fn type_text(text: &str, target_hwnd: isize) {
+/// Inserts text via Clipboard + Ctrl+V (100% immune to Punto Switcher).
+/// - `delay_ms: Some(ms)` → smooth character-by-character typing
+/// - `delay_ms: None` → instant single-shot paste
+/// Preserves and restores ALL clipboard formats (images, files, HTML, text).
+pub fn type_text(text: &str, target_hwnd: isize, delay_ms: Option<u64>) {
     if text.is_empty() {
         return;
     }
@@ -220,29 +221,39 @@ pub fn type_text(text: &str, target_hwnd: isize) {
     }
 
     let prev_clip = save_clipboard_all();
-
     let full = format!("{text} ");
-    let mut buf = [0u16; 3]; // max 2 UTF-16 code units + NUL
 
-    for (idx, ch) in full.chars().enumerate() {
-        if idx > 0 {
-            thread::sleep(Duration::from_millis(14));
+    match delay_ms {
+        None => {
+            let mut utf16: Vec<u16> = full.encode_utf16().collect();
+            utf16.push(0);
+            if write_clipboard_utf16(&utf16) {
+                send_ctrl_v();
+            }
         }
-        if unsafe { GetForegroundWindow() } != target {
-            log::info!("Focus changed during typing, stopping.");
-            break;
+        Some(ms) => {
+            let mut buf = [0u16; 3]; // max 2 UTF-16 code units + NUL
+            for (idx, ch) in full.chars().enumerate() {
+                if idx > 0 {
+                    thread::sleep(Duration::from_millis(ms));
+                }
+                if unsafe { GetForegroundWindow() } != target {
+                    log::info!("Focus changed during typing, stopping.");
+                    break;
+                }
+                let encoded = ch.encode_utf16(&mut buf[..2]);
+                let len = encoded.len();
+                buf[len] = 0;
+                if !write_clipboard_utf16(&buf[..=len]) {
+                    log::warn!("Failed to write clipboard for char paste");
+                    break;
+                }
+                send_ctrl_v();
+            }
         }
-        let encoded = ch.encode_utf16(&mut buf[..2]);
-        let len = encoded.len();
-        buf[len] = 0;
-        if !write_clipboard_utf16(&buf[..=len]) {
-            log::warn!("Failed to write clipboard for char paste");
-            break;
-        }
-        send_ctrl_v();
     }
 
-    // Give the target app time to read the last char before restoring previous clipboard
+    // Give the target app time to read the last paste before restoring previous clipboard
     if !prev_clip.is_empty() {
         thread::sleep(Duration::from_millis(90));
         restore_clipboard_all(&prev_clip);

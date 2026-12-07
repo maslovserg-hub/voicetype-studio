@@ -1,0 +1,10 @@
+{
+  "$schema": "https://schema.tauri.app/schema.json",
+  "identifier": "default",
+  "description": "Default capabilities for VoiceType Studio",
+  "windows": ["main"],
+  "permissions": [
+    "core:default",
+    "dialog:default"
+  ]
+}
