@@ -230,6 +230,32 @@
       border: 1px solid rgba(255, 82, 82, 0.35);
     }
     .btn-danger:hover { background: rgba(255, 82, 82, 0.28); }
+    .sub-feed {
+      flex: 1;
+      overflow-y: auto;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      user-select: text;
+    }
+    .sub-entry {
+      border-left: 3px solid var(--accent);
+      padding-left: 10px;
+    }
+    .sub-time { font-size: 11px; color: var(--muted); }
+    .sub-orig { font-size: 15px; line-height: 1.45; margin-top: 2px; }
+    .sub-trans { font-size: 14px; color: #ffb37a; margin-top: 3px; line-height: 1.45; }
+    .about-list {
+      margin: 0;
+      padding-left: 18px;
+      line-height: 1.75;
+      font-size: 13.5px;
+      color: var(--text);
+    }
     .status-line {
       font-size: 12px;
       color: var(--muted);
@@ -293,14 +319,24 @@
   <header>
     <nav>
       <button class="tab-btn active" data-tab="transcriptor">Транскриптор</button>
+      <button class="tab-btn" data-tab="subtitles">Живые субтитры</button>
       <button class="tab-btn" data-tab="history">История</button>
     </nav>
-    <button class="icon-btn" data-tab="settings" title="Настройки" aria-label="Настройки">
-      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-        <circle cx="12" cy="12" r="3"></circle>
-        <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
-      </svg>
-    </button>
+    <div style="display:flex;gap:4px;align-items:center;">
+      <button class="icon-btn" data-tab="about" title="О программе" aria-label="О программе">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="12" cy="12" r="10"></circle>
+          <line x1="12" y1="16" x2="12" y2="12"></line>
+          <line x1="12" y1="8" x2="12.01" y2="8"></line>
+        </svg>
+      </button>
+      <button class="icon-btn" data-tab="settings" title="Настройки" aria-label="Настройки">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="12" cy="12" r="3"></circle>
+          <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+        </svg>
+      </button>
+    </div>
   </header>
 
   <main>
@@ -337,6 +373,28 @@
       <textarea id="tr-output" class="result" placeholder="Здесь появится расшифровка…"></textarea>
     </section>
 
+    <!-- ЖИВЫЕ СУБТИТРЫ -->
+    <section id="tab-subtitles" class="panel">
+      <div class="toolbar">
+        <div style="display:flex;gap:8px;align-items:center;">
+          <select id="sub-mode" style="background:var(--surface);color:var(--text);border:1px solid var(--border);border-radius:8px;padding:7px 10px;font-size:13px;">
+            <option value="local">Системный звук — локально (RU, GigaAM)</option>
+            <option value="cloud">Системный звук — Deepgram + перевод DeepSeek</option>
+          </select>
+          <label style="display:flex;align-items:center;gap:6px;font-size:12.5px;color:var(--muted);cursor:pointer;">
+            <input id="sub-ontop" type="checkbox" /> Поверх окон
+          </label>
+        </div>
+        <div style="display:flex;gap:8px;align-items:center;">
+          <button id="btn-sub-start" class="btn">Старт</button>
+          <button id="btn-sub-stop" class="btn btn-danger" style="display:none;">Стоп</button>
+          <button id="btn-sub-clear" class="btn btn-sec">Очистить</button>
+        </div>
+      </div>
+      <div id="sub-status" class="status-line">Захватывает системный звук (Zoom, YouTube, вебинары)</div>
+      <div id="sub-feed" class="sub-feed"></div>
+    </section>
+
     <!-- ИСТОРИЯ -->
     <section id="tab-history" class="panel">
       <div class="toolbar">
@@ -344,6 +402,33 @@
         <button id="btn-refresh-history" class="btn btn-sec">Обновить</button>
       </div>
       <div id="history-list" class="history-list"></div>
+    </section>
+
+    <!-- О ПРОГРАММЕ -->
+    <section id="tab-about" class="panel">
+      <div class="card">
+        <div style="display:flex;justify-content:space-between;align-items:baseline;">
+          <h3 style="font-size:17px;">VoiceType Studio</h3>
+          <span id="about-version" style="font-size:12.5px;color:var(--muted);">версия 2.0</span>
+        </div>
+        <ul class="about-list">
+          <li>Диктовка в любое окно по <b>Right Ctrl</b> (локально на GigaAM v3 ONNX)</li>
+          <li>Транскрибация аудио и видео из файлов и по ссылкам</li>
+          <li>Живые субтитры системного звука и экспорт в SRT</li>
+          <li>Скачивание видео и аудио по ссылке</li>
+          <li>Перевод, краткие итоги (саммари) и обработка текста</li>
+        </ul>
+        <div style="font-size:13px;color:var(--muted);margin-top:4px;">Автор: Сергей Маслов</div>
+      </div>
+
+      <div class="card">
+        <h3>Обновления</h3>
+        <div style="display:flex;gap:10px;align-items:center;">
+          <button id="btn-about-check" class="btn btn-sec">Проверить обновления</button>
+          <button id="btn-about-update" class="btn" style="display:none;">Обновить сейчас</button>
+          <span id="about-status" class="status-line"></span>
+        </div>
+      </div>
     </section>
 
     <!-- НАСТРОЙКИ -->
@@ -739,6 +824,96 @@
         "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
       })[c]);
     }
+
+    // Switch tab programmatically from tray menu
+    listen("switch-tab", (e) => {
+      const target = document.querySelector(`[data-tab="${e.payload}"]`);
+      if (target) target.click();
+    });
+
+    // Live Subtitles
+    listen("live-subtitle", (e) => {
+      const { original, translated, timestamp } = e.payload;
+      const feed = document.getElementById("sub-feed");
+      const div = document.createElement("div");
+      div.className = "sub-entry";
+      div.innerHTML = `
+        <div class="sub-time">${escapeHtml(timestamp)}</div>
+        <div class="sub-orig">${escapeHtml(original)}</div>
+        ${translated ? `<div class="sub-trans">${escapeHtml(translated)}</div>` : ""}
+      `;
+      feed.appendChild(div);
+      feed.scrollTop = feed.scrollHeight;
+    });
+
+    document.getElementById("sub-ontop").addEventListener("change", async (e) => {
+      await invoke("set_always_on_top", { enabled: e.target.checked });
+    });
+
+    document.getElementById("btn-sub-start").addEventListener("click", async () => {
+      const mode = document.getElementById("sub-mode").value;
+      const st = document.getElementById("sub-status");
+      try {
+        await invoke("start_live_subtitles", { mode });
+        document.getElementById("btn-sub-start").style.display = "none";
+        document.getElementById("btn-sub-stop").style.display = "inline-block";
+        st.textContent = "Слушаю системный звук…";
+        st.className = "status-line ok";
+      } catch (err) {
+        st.textContent = "Ошибка: " + err;
+        st.className = "status-line err";
+      }
+    });
+
+    document.getElementById("btn-sub-stop").addEventListener("click", async () => {
+      await invoke("stop_live_subtitles");
+      document.getElementById("btn-sub-start").style.display = "inline-block";
+      document.getElementById("btn-sub-stop").style.display = "none";
+      const st = document.getElementById("sub-status");
+      st.textContent = "Остановлено";
+      st.className = "status-line";
+    });
+
+    document.getElementById("btn-sub-clear").addEventListener("click", () => {
+      document.getElementById("sub-feed").innerHTML = "";
+    });
+
+    // About tab
+    invoke("get_app_version").then(v => {
+      document.getElementById("about-version").textContent = "версия " + v;
+    }).catch(() => {});
+
+    document.getElementById("btn-about-check").addEventListener("click", async () => {
+      const st = document.getElementById("about-status");
+      const runBtn = document.getElementById("btn-about-update");
+      st.textContent = "Проверка…";
+      st.className = "status-line";
+      try {
+        const res = await invoke("check_updates");
+        if (res.has_update) {
+          st.textContent = `Доступна версия ${res.latest}`;
+          st.className = "status-line ok";
+          runBtn.style.display = "inline-block";
+        } else {
+          st.textContent = "У вас последняя версия.";
+          st.className = "status-line ok";
+          runBtn.style.display = "none";
+        }
+      } catch (err) {
+        st.textContent = "Ошибка проверки: " + err;
+        st.className = "status-line err";
+      }
+    });
+
+    document.getElementById("btn-about-update").addEventListener("click", async () => {
+      try {
+        await invoke("run_update");
+      } catch (err) {
+        const st = document.getElementById("about-status");
+        st.textContent = "Ошибка обновления: " + err;
+        st.className = "status-line err";
+      }
+    });
 
     loadSettings();
   </script>

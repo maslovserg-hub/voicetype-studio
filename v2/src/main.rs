@@ -7,6 +7,7 @@ mod config;
 mod downloader;
 mod history;
 mod hotkey;
+mod live_subtitles;
 mod logging;
 mod model_dl;
 mod overlay;
@@ -47,6 +48,7 @@ struct AppState {
     asr: Arc<asr::AsrEngine>,
     settings: Arc<RwLock<settings::Settings>>,
     cancel_tr: Arc<std::sync::atomic::AtomicBool>,
+    live_subs: Arc<live_subtitles::LiveSubtitlesController>,
 }
 
 #[derive(Serialize)]
@@ -251,6 +253,36 @@ fn run_update(app: tauri::AppHandle) -> Result<(), String> {
     updater::start_update()?;
     app.exit(0);
     Ok(())
+}
+
+#[tauri::command]
+fn get_app_version() -> String {
+    updater::CURRENT_VERSION.to_string()
+}
+
+#[tauri::command]
+fn set_always_on_top(window: tauri::WebviewWindow, enabled: bool) -> Result<(), String> {
+    window
+        .set_always_on_top(enabled)
+        .map_err(|e| format!("set_always_on_top failed: {e}"))
+}
+
+#[tauri::command]
+fn start_live_subtitles(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    mode: String,
+) -> Result<(), String> {
+    let asr = state.asr.clone();
+    let s = state.settings.read().unwrap().clone();
+    state.live_subs.start(mode, asr, s, move |ev| {
+        let _ = app.emit("live-subtitle", ev);
+    })
+}
+
+#[tauri::command]
+fn stop_live_subtitles(state: State<'_, AppState>) {
+    state.live_subs.stop();
 }
 
 #[tauri::command]
@@ -518,6 +550,7 @@ fn main() {
         asr: asr_engine,
         settings: loaded_settings,
         cancel_tr: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        live_subs: Arc::new(live_subtitles::LiveSubtitlesController::new()),
     };
 
     tauri::Builder::default()
@@ -532,6 +565,10 @@ fn main() {
             summarize_transcript,
             check_updates,
             run_update,
+            get_app_version,
+            set_always_on_top,
+            start_live_subtitles,
+            stop_live_subtitles,
             get_history,
             get_history_formatted,
             get_settings,
@@ -539,6 +576,7 @@ fn main() {
         ])
         .setup(|app| {
             let open_item = MenuItem::with_id(app, "open", "Транскриптор", true, None::<&str>)?;
+            let subs_item = MenuItem::with_id(app, "subtitles", "Живые субтитры", true, None::<&str>)?;
             let autostart_item = CheckMenuItem::with_id(
                 app,
                 "autostart",
@@ -547,11 +585,15 @@ fn main() {
                 autostart::is_enabled(),
                 None::<&str>,
             )?;
+            let about_item = MenuItem::with_id(app, "about", "О программе", true, None::<&str>)?;
             let quit_item = MenuItem::with_id(app, "quit", "Выход", true, None::<&str>)?;
             let sep1 = PredefinedMenuItem::separator(app)?;
             let sep2 = PredefinedMenuItem::separator(app)?;
 
-            let menu = Menu::with_items(app, &[&open_item, &sep1, &autostart_item, &sep2, &quit_item])?;
+            let menu = Menu::with_items(
+                app,
+                &[&open_item, &subs_item, &sep1, &autostart_item, &about_item, &sep2, &quit_item],
+            )?;
             let icon = Image::from_bytes(ICON_PNG)?;
 
             let autostart_clone = autostart_item.clone();
@@ -564,13 +606,19 @@ fn main() {
                 .menu(&menu)
                 .show_menu_on_left_click(false)
                 .on_menu_event(move |app, event| match event.id.as_ref() {
-                    "open" => {
+                    "open" | "subtitles" | "about" => {
+                        let tab = match event.id.as_ref() {
+                            "subtitles" => "subtitles",
+                            "about" => "about",
+                            _ => "transcriptor",
+                        };
                         if let Some(win) = app.get_webview_window("main") {
                             if first_show_menu.swap(false, Ordering::SeqCst) {
                                 let _ = win.center();
                             }
                             let _ = win.show();
                             let _ = win.set_focus();
+                            let _ = app.emit("switch-tab", tab);
                         }
                     }
                     "autostart" => {
