@@ -17,7 +17,7 @@ use windows::Win32::System::Ole::{
 use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, VIRTUAL_KEY,
-    VK_CONTROL, VK_V,
+    VK_CONTROL, VK_SPACE, VK_V,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     BringWindowToTop, GetForegroundWindow, GetWindowThreadProcessId, SetForegroundWindow,
@@ -198,8 +198,70 @@ fn send_ctrl_v() {
     }
 }
 
+fn send_space() {
+    let inputs = [
+        INPUT {
+            r#type: INPUT_KEYBOARD,
+            Anonymous: INPUT_0 {
+                ki: KEYBDINPUT {
+                    wVk: VK_SPACE,
+                    wScan: 0,
+                    dwFlags: Default::default(),
+                    time: 0,
+                    dwExtraInfo: 0,
+                },
+            },
+        },
+        INPUT {
+            r#type: INPUT_KEYBOARD,
+            Anonymous: INPUT_0 {
+                ki: KEYBDINPUT {
+                    wVk: VK_SPACE,
+                    wScan: 0,
+                    dwFlags: KEYEVENTF_KEYUP,
+                    time: 0,
+                    dwExtraInfo: 0,
+                },
+            },
+        },
+    ];
+    unsafe {
+        SendInput(&inputs, size_of::<INPUT>() as i32);
+    }
+}
+
+/// Splits text into word chunks, keeping trailing whitespace with each word.
+fn split_word_chunks(text: &str) -> Vec<String> {
+    let mut starts = Vec::new();
+    let mut at_word_start = true;
+    for (idx, ch) in text.char_indices() {
+        if !ch.is_whitespace() && at_word_start {
+            starts.push(idx);
+        }
+        at_word_start = ch.is_whitespace();
+    }
+
+    if starts.is_empty() {
+        return if text.is_empty() {
+            Vec::new()
+        } else {
+            vec![text.to_string()]
+        };
+    }
+
+    starts
+        .iter()
+        .enumerate()
+        .map(|(i, &start)| {
+            let begin = if i == 0 { 0 } else { start };
+            let end = starts.get(i + 1).copied().unwrap_or(text.len());
+            text[begin..end].to_string()
+        })
+        .collect()
+}
+
 /// Inserts text via Clipboard + Ctrl+V (100% immune to Punto Switcher).
-/// - `delay_ms: Some(ms)` → smooth character-by-character typing
+/// - `delay_ms: Some(ms)` → smooth word-by-word typing
 /// - `delay_ms: None` → instant single-shot paste
 /// Preserves and restores ALL clipboard formats (images, files, HTML, text).
 pub fn type_text(text: &str, target_hwnd: isize, delay_ms: Option<u64>) {
@@ -232,23 +294,35 @@ pub fn type_text(text: &str, target_hwnd: isize, delay_ms: Option<u64>) {
             }
         }
         Some(ms) => {
-            let mut buf = [0u16; 3]; // max 2 UTF-16 code units + NUL
-            for (idx, ch) in full.chars().enumerate() {
+            let word_delay = (ms.saturating_mul(5)).max(75);
+            for (idx, chunk) in split_word_chunks(&full).iter().enumerate() {
                 if idx > 0 {
-                    thread::sleep(Duration::from_millis(ms));
+                    thread::sleep(Duration::from_millis(word_delay));
                 }
                 if unsafe { GetForegroundWindow() } != target {
                     log::info!("Focus changed during typing, stopping.");
                     break;
                 }
-                let encoded = ch.encode_utf16(&mut buf[..2]);
-                let len = encoded.len();
-                buf[len] = 0;
-                if !write_clipboard_utf16(&buf[..=len]) {
-                    log::warn!("Failed to write clipboard for char paste");
-                    break;
+                let trimmed = chunk.trim_end_matches(' ');
+                let trailing_spaces = chunk.len() - trimmed.len();
+                if !trimmed.is_empty() {
+                    let mut utf16: Vec<u16> = trimmed.encode_utf16().collect();
+                    utf16.push(0);
+                    if !write_clipboard_utf16(&utf16) {
+                        log::warn!("Failed to write clipboard for word paste");
+                        break;
+                    }
+                    send_ctrl_v();
                 }
-                send_ctrl_v();
+                if trailing_spaces > 0 {
+                    if !trimmed.is_empty() {
+                        // Let the target app finish pasting the word before the space arrives.
+                        thread::sleep(Duration::from_millis(12));
+                    }
+                    for _ in 0..trailing_spaces {
+                        send_space();
+                    }
+                }
             }
         }
     }
@@ -257,5 +331,21 @@ pub fn type_text(text: &str, target_hwnd: isize, delay_ms: Option<u64>) {
     if !prev_clip.is_empty() {
         thread::sleep(Duration::from_millis(90));
         restore_clipboard_all(&prev_clip);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::split_word_chunks;
+
+    #[test]
+    fn splits_text_into_word_chunks_with_trailing_whitespace() {
+        assert_eq!(
+            split_word_chunks("Да давай другую "),
+            vec!["Да ", "давай ", "другую "]
+        );
+        assert_eq!(split_word_chunks("Привет "), vec!["Привет "]);
+        assert_eq!(split_word_chunks("a  b "), vec!["a  ", "b "]);
+        assert!(split_word_chunks("").is_empty());
     }
 }

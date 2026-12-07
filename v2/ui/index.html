@@ -18,6 +18,10 @@
       --err: #ff5252;
     }
     * { box-sizing: border-box; }
+    *::-webkit-scrollbar { width: 12px; height: 12px; cursor: default; }
+    *::-webkit-scrollbar-track { background: transparent; cursor: default; }
+    *::-webkit-scrollbar-thumb { background: #555d7a; border-radius: 999px; border: 3px solid transparent; background-clip: content-box; min-height: 44px; cursor: default; }
+    *::-webkit-scrollbar-thumb:hover { background: #7a84a8; border: 1px solid transparent; background-clip: content-box; cursor: default; }
     body {
       margin: 0;
       font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
@@ -246,6 +250,7 @@
       border-left: 3px solid var(--accent);
       padding-left: 10px;
     }
+    .sub-entry.me { border-left-color: #4ea1ff; }
     .sub-time { font-size: 11px; color: var(--muted); }
     .sub-orig { font-size: 15px; line-height: 1.45; margin-top: 2px; }
     .sub-trans { font-size: 14px; color: #ffb37a; margin-top: 3px; line-height: 1.45; }
@@ -304,6 +309,7 @@
       gap: 5px;
     }
     .field label { font-size: 12px; color: var(--muted); }
+    .hint { font-size: 11.5px; color: var(--muted); }
     .field input, .field select {
       background: var(--bg);
       color: var(--text);
@@ -319,17 +325,9 @@
   <header>
     <nav>
       <button class="tab-btn active" data-tab="transcriptor">Транскриптор</button>
-      <button class="tab-btn" data-tab="subtitles">Живые субтитры</button>
       <button class="tab-btn" data-tab="history">История</button>
     </nav>
     <div style="display:flex;gap:4px;align-items:center;">
-      <button class="icon-btn" data-tab="about" title="О программе" aria-label="О программе">
-        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-          <circle cx="12" cy="12" r="10"></circle>
-          <line x1="12" y1="16" x2="12" y2="12"></line>
-          <line x1="12" y1="8" x2="12.01" y2="8"></line>
-        </svg>
-      </button>
       <button class="icon-btn" data-tab="settings" title="Настройки" aria-label="Настройки">
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
           <circle cx="12" cy="12" r="3"></circle>
@@ -359,8 +357,13 @@
           <button class="fmt-btn active" data-fmt="plain">Текст</button>
           <button class="fmt-btn" data-fmt="timestamps">Таймкоды</button>
           <button class="fmt-btn" data-fmt="srt">SRT</button>
+          <select id="tr-lang" style="margin-left:8px;background:var(--surface);color:var(--text);border:1px solid var(--border);border-radius:6px;padding:4px 8px;font-size:12px;">
+            <option value="ru">Русский (локально)</option>
+            <option value="other">Другой язык (SpeechKit)</option>
+          </select>
         </div>
         <div style="display:flex;gap:8px;align-items:center;">
+          <button id="btn-translate" class="btn btn-sec">Перевести</button>
           <button id="btn-summary" class="btn btn-sec">Саммари</button>
           <button id="btn-save-file" class="btn btn-sec">Сохранить</button>
           <button id="btn-copy" class="btn btn-sec">Копировать</button>
@@ -377,9 +380,13 @@
     <section id="tab-subtitles" class="panel">
       <div class="toolbar">
         <div style="display:flex;gap:8px;align-items:center;">
+          <span style="font-size:12.5px;color:var(--muted);">Язык собеседника:</span>
           <select id="sub-mode" style="background:var(--surface);color:var(--text);border:1px solid var(--border);border-radius:8px;padding:7px 10px;font-size:13px;">
-            <option value="local">Системный звук — локально (RU, GigaAM)</option>
-            <option value="cloud">Системный звук — Deepgram + перевод DeepSeek</option>
+            <option value="английский">Английский</option>
+            <option value="немецкий">Немецкий</option>
+            <option value="испанский">Испанский</option>
+            <option value="французский">Французский</option>
+            <option value="китайский">Китайский</option>
           </select>
           <label style="display:flex;align-items:center;gap:6px;font-size:12.5px;color:var(--muted);cursor:pointer;">
             <input id="sub-ontop" type="checkbox" /> Поверх окон
@@ -391,7 +398,7 @@
           <button id="btn-sub-clear" class="btn btn-sec">Очистить</button>
         </div>
       </div>
-      <div id="sub-status" class="status-line">Захватывает системный звук (Zoom, YouTube, вебинары)</div>
+      <div id="sub-status" class="status-line">Двусторонний переводчик: собеседник → русский, вы → язык собеседника</div>
       <div id="sub-feed" class="sub-feed"></div>
     </section>
 
@@ -414,7 +421,7 @@
         <ul class="about-list">
           <li>Диктовка в любое окно по <b>Right Ctrl</b> (локально на GigaAM v3 ONNX)</li>
           <li>Транскрибация аудио и видео из файлов и по ссылкам</li>
-          <li>Живые субтитры системного звука и экспорт в SRT</li>
+          <li>Живые субтитры и двусторонний перевод созвонов</li>
           <li>Скачивание видео и аудио по ссылке</li>
           <li>Перевод, краткие итоги (саммари) и обработка текста</li>
         </ul>
@@ -439,51 +446,63 @@
           <div class="field">
             <label for="s-mode">Режим вывода текста</label>
             <select id="s-mode">
-              <option value="smooth">Ровный побуквенный (рекомендуется)</option>
+              <option value="smooth">Ровный пословный (рекомендуется)</option>
               <option value="instant">Мгновенный (одним кадром)</option>
               <option value="streaming">Стриминг (по ходу речи)</option>
             </select>
           </div>
           <div class="field">
-            <label for="s-delay">Задержка между буквами (мс)</label>
+            <label for="s-delay">Скорость вывода (мс)</label>
             <input id="s-delay" type="number" min="4" max="80" value="14" />
           </div>
         </div>
       </div>
 
       <div class="card">
-        <h3>API-ключи и пути</h3>
+        <h3>Транскриптор и загрузки</h3>
         <div class="row">
           <div class="field">
-            <label for="s-provider">Провайдер LLM по умолчанию</label>
-            <input id="s-provider" type="text" placeholder="perplexity" />
-          </div>
-          <div class="field">
-            <label for="s-download">Папка загрузок</label>
+            <label for="s-download">Папка для скачанных файлов</label>
             <input id="s-download" type="text" placeholder="По умолчанию — Загрузки" />
           </div>
-        </div>
-        <div class="row">
           <div class="field">
-            <label for="s-speechkit">Yandex SpeechKit API Key</label>
+            <label for="s-speechkit">Ключ Yandex SpeechKit</label>
             <input id="s-speechkit" type="password" />
+            <span class="hint">Нужен для расшифровки видео и аудио на иностранных языках</span>
           </div>
-          <div class="field">
-            <label for="s-deepgram">Deepgram API Key</label>
-            <input id="s-deepgram" type="password" />
-          </div>
-        </div>
-        <div class="field">
-          <label for="s-deepseek">DeepSeek API Key</label>
-          <input id="s-deepseek" type="password" />
         </div>
       </div>
 
-      <div class="toolbar">
-        <div style="display:flex;gap:8px;align-items:center;">
-          <button id="btn-check-update" class="btn btn-sec">Проверить обновления</button>
-          <button id="btn-run-update" class="btn" style="display:none;">Обновить сейчас</button>
+      <div class="card">
+        <h3>Живые субтитры и перевод</h3>
+        <div class="row">
+          <div class="field">
+            <label for="s-deepgram">Ключ Deepgram</label>
+            <input id="s-deepgram" type="password" />
+            <span class="hint">Распознавание речи собеседника во время созвона</span>
+          </div>
+          <div class="field">
+            <label for="s-deepseek">Ключ DeepSeek</label>
+            <input id="s-deepseek" type="password" />
+            <span class="hint">Перевод реплик в субтитрах, а также перевод и саммари в Транскрипторе</span>
+          </div>
         </div>
+      </div>
+
+      <div class="card">
+        <h3>Саммари и перевод в Транскрипторе</h3>
+        <div class="field">
+          <label for="s-provider">Сервис по умолчанию</label>
+          <select id="s-provider">
+            <option value="deepseek">DeepSeek (перевод и саммари)</option>
+            <option value="perplexity">Perplexity</option>
+            <option value="openai">OpenAI</option>
+          </select>
+          <span class="hint">Если выбран DeepSeek, используется ключ из блока выше</span>
+        </div>
+      </div>
+
+      <div class="toolbar" style="justify-content:flex-end;">
         <div style="display:flex;gap:10px;align-items:center;">
           <span id="s-status" class="status-line"></span>
           <button id="btn-save-settings" class="btn">Сохранить настройки</button>
@@ -604,9 +623,10 @@
       setProgress(5);
       setTrStatus(stagedPath ? "Подготовка аудио…" : "Скачивание аудио по ссылке…");
       try {
+        const langMode = document.getElementById("tr-lang").value;
         const res = stagedPath
-          ? await invoke("transcribe_media", { path: stagedPath })
-          : await invoke("transcribe_url", { url });
+          ? await invoke("transcribe_media", { path: stagedPath, langMode })
+          : await invoke("transcribe_url", { url, langMode });
         currentFormatted = res;
         document.getElementById("tr-output").value = currentFormatted[currentFmt] || "";
         setProgress(100);
@@ -658,6 +678,23 @@
       }
     });
 
+    document.getElementById("btn-translate").addEventListener("click", async () => {
+      const text = (currentFormatted.plain || document.getElementById("tr-output").value || "").trim();
+      if (!text) return;
+      const btn = document.getElementById("btn-translate");
+      btn.disabled = true;
+      setTrStatus("Перевод текста…");
+      try {
+        const translated = await invoke("translate_transcript", { text });
+        document.getElementById("tr-output").value = translated;
+        setTrStatus("Перевод готов", "ok");
+      } catch (err) {
+        setTrStatus(String(err), "err");
+      } finally {
+        btn.disabled = false;
+      }
+    });
+
     document.getElementById("btn-summary").addEventListener("click", async () => {
       const text = (currentFormatted.plain || document.getElementById("tr-output").value || "").trim();
       if (!text) return;
@@ -672,38 +709,6 @@
         setTrStatus("Ошибка саммари: " + err, "err");
       } finally {
         btn.disabled = false;
-      }
-    });
-
-    document.getElementById("btn-check-update").addEventListener("click", async () => {
-      const st = document.getElementById("s-status");
-      const runBtn = document.getElementById("btn-run-update");
-      st.textContent = "Проверка обновлений…";
-      st.className = "status-line";
-      try {
-        const res = await invoke("check_updates");
-        if (res.has_update) {
-          st.textContent = `Доступна версия ${res.latest} (текущая ${res.current})`;
-          st.className = "status-line ok";
-          runBtn.style.display = "inline-block";
-        } else {
-          st.textContent = `У вас актуальная версия (${res.current})`;
-          st.className = "status-line ok";
-          runBtn.style.display = "none";
-        }
-      } catch (err) {
-        st.textContent = "Ошибка проверки: " + err;
-        st.className = "status-line err";
-      }
-    });
-
-    document.getElementById("btn-run-update").addEventListener("click", async () => {
-      try {
-        await invoke("run_update");
-      } catch (err) {
-        const st = document.getElementById("s-status");
-        st.textContent = "Ошибка обновления: " + err;
-        st.className = "status-line err";
       }
     });
 
@@ -783,7 +788,10 @@
         loadedSettings = await invoke("get_settings");
         document.getElementById("s-mode").value = loadedSettings.dictation_mode || "smooth";
         document.getElementById("s-delay").value = loadedSettings.typing_delay_ms ?? 14;
-        document.getElementById("s-provider").value = loadedSettings.default_provider || "perplexity";
+        const provider = loadedSettings.default_provider || "deepseek";
+        document.getElementById("s-provider").value = ["deepseek", "perplexity", "openai"].includes(provider)
+          ? provider
+          : "deepseek";
         document.getElementById("s-download").value = loadedSettings.download_dir || "";
         document.getElementById("s-speechkit").value = loadedSettings.speechkit_api_key || "";
         document.getElementById("s-deepgram").value = loadedSettings.deepgram_api_key || "";
@@ -797,7 +805,7 @@
       const s = Object.assign({}, loadedSettings || {}, {
         dictation_mode: document.getElementById("s-mode").value,
         typing_delay_ms: Math.max(4, Math.min(80, Number(document.getElementById("s-delay").value) || 14)),
-        default_provider: document.getElementById("s-provider").value.trim() || "perplexity",
+        default_provider: document.getElementById("s-provider").value || "deepseek",
         download_dir: document.getElementById("s-download").value.trim(),
         speechkit_api_key: document.getElementById("s-speechkit").value.trim(),
         deepgram_api_key: document.getElementById("s-deepgram").value.trim(),
@@ -828,17 +836,26 @@
     // Switch tab programmatically from tray menu
     listen("switch-tab", (e) => {
       const target = document.querySelector(`[data-tab="${e.payload}"]`);
-      if (target) target.click();
+      if (target) {
+        target.click();
+        return;
+      }
+      // Tabs without a header button (e.g. "about" opened from the tray menu)
+      document.querySelectorAll("[data-tab]").forEach(b => b.classList.remove("active"));
+      document.querySelectorAll(".panel").forEach(p => p.classList.remove("active"));
+      const panel = document.getElementById("tab-" + e.payload);
+      if (panel) panel.classList.add("active");
     });
 
-    // Live Subtitles
+    // Live Subtitles (two-way: partner + me)
     listen("live-subtitle", (e) => {
-      const { original, translated, timestamp } = e.payload;
+      const { speaker, original, translated, timestamp } = e.payload;
       const feed = document.getElementById("sub-feed");
       const div = document.createElement("div");
-      div.className = "sub-entry";
+      div.className = "sub-entry" + (speaker === "me" ? " me" : "");
+      const who = speaker === "me" ? "Вы" : "Собеседник";
       div.innerHTML = `
-        <div class="sub-time">${escapeHtml(timestamp)}</div>
+        <div class="sub-time">${who} · ${escapeHtml(timestamp)}</div>
         <div class="sub-orig">${escapeHtml(original)}</div>
         ${translated ? `<div class="sub-trans">${escapeHtml(translated)}</div>` : ""}
       `;

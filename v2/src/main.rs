@@ -13,6 +13,7 @@ mod model_dl;
 mod overlay;
 mod settings;
 mod single_instance;
+mod speechkit;
 mod streaming;
 mod summarizer;
 mod text_clean;
@@ -119,11 +120,14 @@ async fn transcribe_media(
     app: tauri::AppHandle,
     state: State<'_, AppState>,
     path: String,
+    lang_mode: Option<String>,
 ) -> Result<FormattedTranscript, String> {
     state.cancel_tr.store(false, Ordering::SeqCst);
     let asr = state.asr.clone();
     let cfg = state.cfg.clone();
     let cancel = state.cancel_tr.clone();
+    let mode = lang_mode.unwrap_or_else(|| "ru".to_string());
+    let speechkit_key = state.settings.read().unwrap().speechkit_api_key.clone();
     let input_path = PathBuf::from(&path);
     let label = input_path
         .file_name()
@@ -139,16 +143,24 @@ async fn transcribe_media(
             },
         );
         let temp_dir = cfg.data_dir.join("tmp");
-        let segs = transcribe_file::transcribe_file(&asr, &input_path, &temp_dir, &cancel, |done, total| {
-            let pct = 10 + ((done * 90) / total.max(1)) as u32;
-            let _ = app.emit(
-                "transcribe-progress",
-                ProgressPayload {
-                    percent: pct.min(100),
-                    detail: format!("Распознавание: {done} из {total} ({pct}%)"),
-                },
-            );
-        })?;
+        let segs = transcribe_file::transcribe_file(
+            &asr,
+            &input_path,
+            &temp_dir,
+            &mode,
+            &speechkit_key,
+            &cancel,
+            |done, total| {
+                let pct = 10 + ((done * 90) / total.max(1)) as u32;
+                let _ = app.emit(
+                    "transcribe-progress",
+                    ProgressPayload {
+                        percent: pct.min(100),
+                        detail: format!("Распознавание: {done} из {total} ({pct}%)"),
+                    },
+                );
+            },
+        )?;
         let _ = history::add(&cfg.history_db_path(), "desktop", &label, &path, &segs);
         Ok::<_, String>(segs)
     })
@@ -167,11 +179,14 @@ async fn transcribe_url(
     app: tauri::AppHandle,
     state: State<'_, AppState>,
     url: String,
+    lang_mode: Option<String>,
 ) -> Result<FormattedTranscript, String> {
     state.cancel_tr.store(false, Ordering::SeqCst);
     let asr = state.asr.clone();
     let cfg = state.cfg.clone();
     let cancel = state.cancel_tr.clone();
+    let mode = lang_mode.unwrap_or_else(|| "ru".to_string());
+    let speechkit_key = state.settings.read().unwrap().speechkit_api_key.clone();
 
     let segments = tauri::async_runtime::spawn_blocking(move || {
         let _ = app.emit(
@@ -191,16 +206,24 @@ async fn transcribe_url(
                 detail: "Конвертация и распознавание…".to_string(),
             },
         );
-        let res = transcribe_file::transcribe_file(&asr, &downloaded, &temp_dir, &cancel, |done, total| {
-            let pct = 25 + ((done * 75) / total.max(1)) as u32;
-            let _ = app.emit(
-                "transcribe-progress",
-                ProgressPayload {
-                    percent: pct.min(100),
-                    detail: format!("Распознавание: {done} из {total} ({pct}%)"),
-                },
-            );
-        });
+        let res = transcribe_file::transcribe_file(
+            &asr,
+            &downloaded,
+            &temp_dir,
+            &mode,
+            &speechkit_key,
+            &cancel,
+            |done, total| {
+                let pct = 25 + ((done * 75) / total.max(1)) as u32;
+                let _ = app.emit(
+                    "transcribe-progress",
+                    ProgressPayload {
+                        percent: pct.min(100),
+                        detail: format!("Распознавание: {done} из {total} ({pct}%)"),
+                    },
+                );
+            },
+        );
         let _ = std::fs::remove_file(&downloaded);
         let segs = res?;
         let _ = history::add(&cfg.history_db_path(), "desktop", &title, &url, &segs);
@@ -214,6 +237,17 @@ async fn transcribe_url(
         timestamps: transcribe_file::format_timestamps(&segments),
         srt: transcribe_file::format_srt(&segments),
     })
+}
+
+#[tauri::command]
+async fn translate_transcript(
+    state: State<'_, AppState>,
+    text: String,
+) -> Result<String, String> {
+    let s = state.settings.read().unwrap().clone();
+    tauri::async_runtime::spawn_blocking(move || summarizer::translate_text(&s, &text))
+        .await
+        .map_err(|e| format!("task join error: {e}"))?
 }
 
 #[tauri::command]
@@ -268,6 +302,20 @@ fn set_always_on_top(window: tauri::WebviewWindow, enabled: bool) -> Result<(), 
 }
 
 #[tauri::command]
+fn open_settings_window(app: tauri::AppHandle) {
+    if let Some(win) = app.get_webview_window("main") {
+        let _ = win.show();
+        let _ = win.set_focus();
+        let _ = app.emit("switch-tab", "settings");
+    }
+}
+
+#[tauri::command]
+fn set_live_options(state: State<'_, AppState>, partner: bool, me: bool, speakers: bool) {
+    state.live_subs.set_options(partner, me, speakers);
+}
+
+#[tauri::command]
 fn start_live_subtitles(
     app: tauri::AppHandle,
     state: State<'_, AppState>,
@@ -275,9 +323,19 @@ fn start_live_subtitles(
 ) -> Result<(), String> {
     let asr = state.asr.clone();
     let s = state.settings.read().unwrap().clone();
-    state.live_subs.start(mode, asr, s, move |ev| {
-        let _ = app.emit("live-subtitle", ev);
-    })
+    let app_sub = app.clone();
+    let app_lvl = app.clone();
+    state.live_subs.start(
+        mode,
+        asr,
+        s,
+        move |ev| {
+            let _ = app_sub.emit("live-subtitle", ev);
+        },
+        move |lvl| {
+            let _ = app_lvl.emit("live-levels", lvl);
+        },
+    )
 }
 
 #[tauri::command]
@@ -563,10 +621,13 @@ fn main() {
             cancel_transcription,
             save_text_file,
             summarize_transcript,
+            translate_transcript,
             check_updates,
             run_update,
             get_app_version,
             set_always_on_top,
+            open_settings_window,
+            set_live_options,
             start_live_subtitles,
             stop_live_subtitles,
             get_history,
@@ -606,11 +667,17 @@ fn main() {
                 .menu(&menu)
                 .show_menu_on_left_click(false)
                 .on_menu_event(move |app, event| match event.id.as_ref() {
-                    "open" | "subtitles" | "about" => {
-                        let tab = match event.id.as_ref() {
-                            "subtitles" => "subtitles",
-                            "about" => "about",
-                            _ => "transcriptor",
+                    "subtitles" => {
+                        if let Some(win) = app.get_webview_window("subtitles") {
+                            let _ = win.show();
+                            let _ = win.set_focus();
+                        }
+                    }
+                    "open" | "about" => {
+                        let tab = if event.id.as_ref() == "about" {
+                            "about"
+                        } else {
+                            "transcriptor"
                         };
                         if let Some(win) = app.get_webview_window("main") {
                             if first_show_menu.swap(false, Ordering::SeqCst) {

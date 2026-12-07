@@ -9,86 +9,186 @@ use std::io::Write;
 use std::os::windows::process::CommandExt;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const LIVE_SILENCE_BLK: usize = 8; // 0.8 s pause -> flush
 const LIVE_MAX_BLOCKS: usize = 100; // 10 s max per subtitle chunk
+const ECHO_GATE_MS: u64 = 1200; // mute mic for 1.2s after partner speaks
 
 #[derive(Clone, Serialize)]
 pub struct SubtitleEvent {
+    pub speaker: String, // "partner" | "me"
     pub original: String,
     pub translated: Option<String>,
     pub timestamp: String,
 }
 
+#[derive(Clone, Serialize)]
+pub struct SubtitleLevels {
+    pub partner: f32,
+    pub me: f32,
+}
+
 pub struct LiveSubtitlesController {
     running: Arc<AtomicBool>,
+    pub partner_enabled: Arc<AtomicBool>,
+    pub me_enabled: Arc<AtomicBool>,
+    pub speakers_mode: Arc<AtomicBool>,
+    partner_level: Arc<AtomicU32>,
+    me_level: Arc<AtomicU32>,
 }
 
 impl LiveSubtitlesController {
     pub fn new() -> Self {
         Self {
             running: Arc::new(AtomicBool::new(false)),
+            partner_enabled: Arc::new(AtomicBool::new(true)),
+            me_enabled: Arc::new(AtomicBool::new(true)),
+            speakers_mode: Arc::new(AtomicBool::new(true)),
+            partner_level: Arc::new(AtomicU32::new(0)),
+            me_level: Arc::new(AtomicU32::new(0)),
         }
-    }
-
-    pub fn is_running(&self) -> bool {
-        self.running.load(Ordering::SeqCst)
     }
 
     pub fn stop(&self) {
         self.running.store(false, Ordering::SeqCst);
+        self.partner_level.store(0, Ordering::Relaxed);
+        self.me_level.store(0, Ordering::Relaxed);
     }
 
-    pub fn start<F>(
+    pub fn set_options(&self, partner: bool, me: bool, speakers: bool) {
+        self.partner_enabled.store(partner, Ordering::SeqCst);
+        self.me_enabled.store(me, Ordering::SeqCst);
+        self.speakers_mode.store(speakers, Ordering::SeqCst);
+    }
+
+    pub fn start<F, L>(
         &self,
-        mode: String, // "local" or "cloud"
+        partner_lang: String,
         asr: Arc<AsrEngine>,
         settings: Settings,
         on_subtitle: F,
+        on_levels: L,
     ) -> Result<(), String>
     where
         F: Fn(SubtitleEvent) + Send + Sync + 'static,
+        L: Fn(SubtitleLevels) + Send + Sync + 'static,
     {
         if self.running.swap(true, Ordering::SeqCst) {
-            return Ok(()); // already running
+            return Ok(());
         }
 
-        if mode == "cloud" && settings.deepgram_api_key.trim().is_empty() {
+        if settings.deepgram_api_key.trim().is_empty() {
             self.running.store(false, Ordering::SeqCst);
-            return Err("Для облачного режима укажите Deepgram API Key в Настройках.".to_string());
+            return Err(
+                "Чтобы работали Живые субтитры, укажите ключ Deepgram в Настройках (значок шестерёнки в главном окне)."
+                    .to_string(),
+            );
         }
 
         let running = self.running.clone();
         let on_sub = Arc::new(on_subtitle);
+        let last_partner_ms = Arc::new(AtomicU64::new(0));
 
-        thread::Builder::new()
-            .name("live-subtitles-loopback".into())
-            .spawn(move || {
-                if let Err(e) = run_loopback_session(running.clone(), mode, asr, settings, on_sub) {
-                    log::error!("Live subtitles error: {e}");
+        // Levels emitter thread (60 ms cadence)
+        {
+            let running = running.clone();
+            let pl = self.partner_level.clone();
+            let ml = self.me_level.clone();
+            thread::spawn(move || {
+                while running.load(Ordering::Relaxed) {
+                    on_levels(SubtitleLevels {
+                        partner: f32::from_bits(pl.load(Ordering::Relaxed)),
+                        me: f32::from_bits(ml.load(Ordering::Relaxed)),
+                    });
+                    thread::sleep(Duration::from_millis(60));
                 }
-                running.store(false, Ordering::SeqCst);
-            })
-            .map_err(|e| format!("Failed to spawn live-subtitles thread: {e}"))?;
+                on_levels(SubtitleLevels {
+                    partner: 0.0,
+                    me: 0.0,
+                });
+            });
+        }
+
+        // Thread 1: Partner (WASAPI loopback -> Deepgram -> DeepSeek to Russian)
+        {
+            let running = running.clone();
+            let enabled = self.partner_enabled.clone();
+            let level = self.partner_level.clone();
+            let settings = settings.clone();
+            let on_sub = on_sub.clone();
+            let last_partner_ms = last_partner_ms.clone();
+            thread::Builder::new()
+                .name("live-subs-partner".into())
+                .spawn(move || {
+                    if let Err(e) = run_partner_loopback(
+                        running.clone(),
+                        enabled,
+                        level,
+                        settings,
+                        on_sub,
+                        last_partner_ms,
+                    ) {
+                        log::error!("Partner loopback error: {e}");
+                    }
+                    running.store(false, Ordering::SeqCst);
+                })
+                .map_err(|e| format!("Failed to spawn partner thread: {e}"))?;
+        }
+
+        // Thread 2: Me (Microphone with EchoGate -> local GigaAM RU -> DeepSeek to partner_lang)
+        {
+            let running = running.clone();
+            let enabled = self.me_enabled.clone();
+            let speakers = self.speakers_mode.clone();
+            let level = self.me_level.clone();
+            let settings = settings.clone();
+            let on_sub = on_sub.clone();
+            let last_partner_ms = last_partner_ms.clone();
+            thread::Builder::new()
+                .name("live-subs-me".into())
+                .spawn(move || {
+                    if let Err(e) = run_me_mic(
+                        running.clone(),
+                        enabled,
+                        speakers,
+                        level,
+                        partner_lang,
+                        asr,
+                        settings,
+                        on_sub,
+                        last_partner_ms,
+                    ) {
+                        log::error!("Me mic error: {e}");
+                    }
+                })
+                .map_err(|e| format!("Failed to spawn mic thread: {e}"))?;
+        }
 
         Ok(())
     }
 }
 
-fn run_loopback_session(
+fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+fn run_partner_loopback(
     running: Arc<AtomicBool>,
-    mode: String,
-    asr: Arc<AsrEngine>,
+    enabled: Arc<AtomicBool>,
+    level: Arc<AtomicU32>,
     settings: Settings,
     on_sub: Arc<dyn Fn(SubtitleEvent) + Send + Sync>,
+    last_partner_ms: Arc<AtomicU64>,
 ) -> Result<(), String> {
     let host = cpal::default_host();
-    // On Windows WASAPI, building an input stream on the default *output* device captures loopback audio.
     let device = host
         .default_output_device()
         .ok_or_else(|| "Не найдено системное аудиоустройство вывода".to_string())?;
@@ -108,10 +208,111 @@ fn run_loopback_session(
     let flush_audio = {
         let blocks = blocks.clone();
         let silence_cnt = silence_cnt.clone();
+        let settings = settings.clone();
+        let on_sub = on_sub.clone();
+        let worker_lock = worker_lock.clone();
+
+        Arc::new(move || {
+            let mut b = blocks.lock().unwrap();
+            if b.is_empty() {
+                return;
+            }
+            let total: usize = b.iter().map(|x| x.len()).sum();
+            let mut audio = Vec::with_capacity(total);
+            for chunk in b.drain(..) {
+                audio.extend_from_slice(&chunk);
+            }
+            *silence_cnt.lock().unwrap() = 0;
+            drop(b);
+
+            let settings = settings.clone();
+            let on_sub = on_sub.clone();
+            let worker_lock = worker_lock.clone();
+
+            thread::spawn(move || {
+                let trimmed = trim_trailing_silence(&audio);
+                if trimmed.len() < (SAMPLE_RATE as f32 * 0.4) as usize {
+                    return;
+                }
+                let norm = normalize(trimmed);
+                let _guard = worker_lock.lock().unwrap();
+
+                match transcribe_deepgram(&norm, SAMPLE_RATE, settings.deepgram_api_key.trim()) {
+                    Ok(orig) if !orig.is_empty() => {
+                        let tr = if !settings.deepseek_api_key.trim().is_empty() && !has_cyrillic(&orig) {
+                            translate_deepseek(&orig, "русский", settings.deepseek_api_key.trim()).ok()
+                        } else {
+                            None
+                        };
+                        let ts = chrono::Local::now().format("%H:%M:%S").to_string();
+                        on_sub(SubtitleEvent {
+                            speaker: "partner".to_string(),
+                            original: orig,
+                            translated: tr,
+                            timestamp: ts,
+                        });
+                    }
+                    Ok(_) => {}
+                    Err(e) => log::warn!("Deepgram error: {e}"),
+                }
+            });
+        })
+    };
+
+    run_capture_loop(
+        device,
+        config,
+        channels,
+        src_rate,
+        sample_format,
+        running,
+        enabled,
+        level,
+        blocks,
+        silence_cnt,
+        flush_audio,
+        Some(last_partner_ms),
+        None,
+        None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_me_mic(
+    running: Arc<AtomicBool>,
+    enabled: Arc<AtomicBool>,
+    speakers_mode: Arc<AtomicBool>,
+    level: Arc<AtomicU32>,
+    partner_lang: String,
+    asr: Arc<AsrEngine>,
+    settings: Settings,
+    on_sub: Arc<dyn Fn(SubtitleEvent) + Send + Sync>,
+    last_partner_ms: Arc<AtomicU64>,
+) -> Result<(), String> {
+    let host = cpal::default_host();
+    let device = host
+        .default_input_device()
+        .ok_or_else(|| "Не найден микрофон".to_string())?;
+    let default_cfg = device
+        .default_input_config()
+        .map_err(|e| format!("Не удалось получить конфиг микрофона: {e}"))?;
+
+    let channels = default_cfg.channels() as usize;
+    let src_rate = default_cfg.sample_rate().0;
+    let sample_format = default_cfg.sample_format();
+    let config: cpal::StreamConfig = default_cfg.into();
+
+    let blocks: Arc<Mutex<Vec<Vec<f32>>>> = Arc::new(Mutex::new(Vec::new()));
+    let silence_cnt: Arc<Mutex<usize>> = Arc::new(Mutex::new(0));
+    let worker_lock: Arc<Mutex<()>> = Arc::new(Mutex::new(()));
+
+    let flush_audio = {
+        let blocks = blocks.clone();
+        let silence_cnt = silence_cnt.clone();
         let asr = asr.clone();
         let settings = settings.clone();
         let on_sub = on_sub.clone();
-        let mode = mode.clone();
+        let partner_lang = partner_lang.clone();
         let worker_lock = worker_lock.clone();
 
         Arc::new(move || {
@@ -130,7 +331,7 @@ fn run_loopback_session(
             let asr = asr.clone();
             let settings = settings.clone();
             let on_sub = on_sub.clone();
-            let mode = mode.clone();
+            let partner_lang = partner_lang.clone();
             let worker_lock = worker_lock.clone();
 
             thread::spawn(move || {
@@ -141,48 +342,64 @@ fn run_loopback_session(
                 let norm = normalize(trimmed);
                 let _guard = worker_lock.lock().unwrap();
 
-                let (original, translated) = if mode == "cloud" {
-                    match transcribe_deepgram(&norm, SAMPLE_RATE, settings.deepgram_api_key.trim()) {
-                        Ok(orig) if !orig.is_empty() => {
-                            let tr = if !settings.deepseek_api_key.trim().is_empty()
-                                && !has_cyrillic(&orig)
-                            {
-                                translate_deepseek(&orig, settings.deepseek_api_key.trim()).ok()
-                            } else {
-                                None
-                            };
-                            (orig, tr)
-                        }
-                        Ok(_) => return,
-                        Err(e) => {
-                            log::warn!("Deepgram error: {e}");
-                            return;
-                        }
-                    }
+                let orig = asr.transcribe(&norm, SAMPLE_RATE);
+                if orig.is_empty() {
+                    return;
+                }
+                let tr = if !settings.deepseek_api_key.trim().is_empty() {
+                    translate_deepseek(&orig, &partner_lang, settings.deepseek_api_key.trim()).ok()
                 } else {
-                    let orig = asr.transcribe(&norm, SAMPLE_RATE);
-                    if orig.is_empty() {
-                        return;
-                    }
-                    (orig, None)
+                    None
                 };
-
                 let ts = chrono::Local::now().format("%H:%M:%S").to_string();
                 on_sub(SubtitleEvent {
-                    original,
-                    translated,
+                    speaker: "me".to_string(),
+                    original: orig,
+                    translated: tr,
                     timestamp: ts,
                 });
             });
         })
     };
 
+    run_capture_loop(
+        device,
+        config,
+        channels,
+        src_rate,
+        sample_format,
+        running,
+        enabled,
+        level,
+        blocks,
+        silence_cnt,
+        flush_audio,
+        None,
+        Some(last_partner_ms),
+        Some(speakers_mode),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_capture_loop(
+    device: cpal::Device,
+    config: cpal::StreamConfig,
+    channels: usize,
+    src_rate: u32,
+    sample_format: SampleFormat,
+    running: Arc<AtomicBool>,
+    enabled: Arc<AtomicBool>,
+    level: Arc<AtomicU32>,
+    blocks: Arc<Mutex<Vec<Vec<f32>>>>,
+    silence_cnt: Arc<Mutex<usize>>,
+    flush_cb: Arc<dyn Fn() + Send + Sync>,
+    update_partner_ts: Option<Arc<AtomicU64>>,
+    echo_gate_partner_ts: Option<Arc<AtomicU64>>,
+    speakers_mode: Option<Arc<AtomicBool>>,
+) -> Result<(), String> {
     let mut accum: Vec<f32> = Vec::with_capacity(BLOCKSIZE * 2);
     let mut phase: f64 = 0.0;
     let step: f64 = src_rate as f64 / SAMPLE_RATE as f64;
-    let blocks_cb = blocks.clone();
-    let sil_cb = silence_cnt.clone();
-    let flush_cb = flush_audio.clone();
 
     let mut process_mono = move |mono: &[f32]| {
         if src_rate == SAMPLE_RATE {
@@ -203,11 +420,34 @@ fn run_loopback_session(
         }
         while accum.len() >= BLOCKSIZE {
             let blk: Vec<f32> = accum.drain(..BLOCKSIZE).collect();
+            if !enabled.load(Ordering::Relaxed) {
+                level.store(0, Ordering::Relaxed);
+                continue;
+            }
             let rms = compute_rms(&blk);
+            level.store(rms.to_bits(), Ordering::Relaxed);
+
+            if let Some(ref ts) = update_partner_ts {
+                if rms >= SILENCE_TH {
+                    ts.store(now_ms(), Ordering::Relaxed);
+                }
+            }
+            if let Some(ref ts) = echo_gate_partner_ts {
+                let gate_on = speakers_mode
+                    .as_ref()
+                    .map(|m| m.load(Ordering::Relaxed))
+                    .unwrap_or(true);
+                if gate_on {
+                    let last = ts.load(Ordering::Relaxed);
+                    if last > 0 && now_ms().saturating_sub(last) < ECHO_GATE_MS {
+                        continue; // EchoGate: ignore mic while partner is speaking on speakers
+                    }
+                }
+            }
+
             let should_flush = {
-                let mut b = blocks_cb.lock().unwrap();
-                let mut s = sil_cb.lock().unwrap();
-                // Only buffer once speech starts
+                let mut b = blocks.lock().unwrap();
+                let mut s = silence_cnt.lock().unwrap();
                 if b.is_empty() && rms < SILENCE_TH {
                     false
                 } else {
@@ -226,7 +466,7 @@ fn run_loopback_session(
         }
     };
 
-    let err_fn = |err| log::warn!("WASAPI loopback stream error: {err}");
+    let err_fn = |err| log::warn!("Live capture stream error: {err}");
 
     let stream = match sample_format {
         SampleFormat::F32 => device.build_input_stream(
@@ -259,26 +499,19 @@ fn run_loopback_session(
             err_fn,
             None,
         ),
-        other => return Err(format!("Unsupported loopback format: {other:?}")),
+        other => return Err(format!("Unsupported format: {other:?}")),
     }
-    .map_err(|e| format!("Failed to open WASAPI loopback stream: {e}"))?;
+    .map_err(|e| format!("Failed to open audio stream: {e}"))?;
 
     stream
         .play()
-        .map_err(|e| format!("Failed to start loopback stream: {e}"))?;
-    log::info!(
-        "WASAPI loopback started ({} Hz, {} ch, mode={})",
-        src_rate,
-        channels,
-        mode
-    );
+        .map_err(|e| format!("Failed to start audio stream: {e}"))?;
 
     while running.load(Ordering::SeqCst) {
         thread::sleep(Duration::from_millis(100));
     }
 
     drop(stream);
-    log::info!("WASAPI loopback stopped");
     Ok(())
 }
 
@@ -347,13 +580,13 @@ fn transcribe_deepgram(samples: &[f32], sr: u32, api_key: &str) -> Result<String
         .to_string())
 }
 
-fn translate_deepseek(text: &str, api_key: &str) -> Result<String, String> {
+fn translate_deepseek(text: &str, target_lang: &str, api_key: &str) -> Result<String, String> {
     let body = json!({
         "model": "deepseek-chat",
         "messages": [
             {
                 "role": "system",
-                "content": "Переведи следующую реплику на естественный русский язык. Выведи только перевод, без пояснений."
+                "content": format!("Переведи следующую реплику на естественный {target_lang} язык. Выведи только перевод, без пояснений.")
             },
             { "role": "user", "content": text }
         ],

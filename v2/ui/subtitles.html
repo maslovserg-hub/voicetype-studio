@@ -1,0 +1,567 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Живые субтитры</title>
+  <style>
+    :root {
+      --bg: #11131a;
+      --surface: #1a1d27;
+      --surface-2: #232736;
+      --border: #2e3346;
+      --text: #eef0f6;
+      --muted: #8b92a8;
+      --accent: #ff6b00;
+      --blue: #4ea1ff;
+      --ok: #2ecc71;
+      --err: #ff5252;
+    }
+    * { box-sizing: border-box; }
+    *::-webkit-scrollbar { width: 12px; height: 12px; cursor: default; }
+    *::-webkit-scrollbar-track { background: transparent; cursor: default; }
+    *::-webkit-scrollbar-thumb { background: #555d7a; border-radius: 999px; border: 3px solid transparent; background-clip: content-box; min-height: 44px; cursor: default; }
+    *::-webkit-scrollbar-thumb:hover { background: #7a84a8; border: 1px solid transparent; background-clip: content-box; cursor: default; }
+    body {
+      margin: 0;
+      font-family: "Segoe UI", system-ui, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      display: flex;
+      flex-direction: column;
+      height: 100vh;
+      overflow: hidden;
+      user-select: none;
+    }
+    .top {
+      padding: 7px 10px;
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .top-left, .top-right {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .chan-lbl {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      font-size: 12px;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    .icon-btn {
+      padding: 6px 9px;
+      font-size: 14px;
+      line-height: 1;
+    }
+    #opts-panel {
+      display: none;
+      padding: 7px 10px;
+      background: var(--surface-2);
+      border-bottom: 1px solid var(--border);
+      flex-direction: column;
+      gap: 8px;
+    }
+    #opts-panel.open { display: flex; }
+    .opts-row {
+      display: flex;
+      gap: 8px;
+      align-items: center;
+    }
+    .srv-row {
+      display: flex;
+      gap: 8px;
+      align-items: center;
+      flex-wrap: wrap;
+    }
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 11.5px;
+      color: var(--muted);
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      padding: 3px 9px;
+      white-space: nowrap;
+    }
+    #btn-toggle-opts {
+      position: relative;
+      width: 30px;
+      height: 30px;
+      padding: 0;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .warn-badge {
+      position: absolute;
+      top: 3px;
+      right: 3px;
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: #f5a623;
+      box-shadow: 0 0 0 2px var(--surface);
+    }
+    .meter {
+      width: 44px;
+      height: 6px;
+      background: var(--bg);
+      border-radius: 999px;
+      overflow: hidden;
+    }
+    .meter-fill {
+      height: 100%;
+      width: 0%;
+      background: var(--accent);
+      transition: width 0.08s linear;
+    }
+    .meter-fill.me { background: var(--blue); }
+    select, button {
+      font-family: inherit;
+    }
+    .sel {
+      background: var(--bg);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 5px 8px;
+      font-size: 12px;
+    }
+    .btn {
+      background: var(--accent);
+      color: #fff;
+      border: none;
+      border-radius: 7px;
+      padding: 6px 12px;
+      font-size: 12.5px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .btn-sec {
+      background: var(--surface-2);
+      color: var(--text);
+      border: 1px solid var(--border);
+      font-weight: 500;
+    }
+    .btn-danger {
+      background: rgba(255, 82, 82, 0.16);
+      color: var(--err);
+      border: 1px solid rgba(255, 82, 82, 0.35);
+    }
+    .status {
+      display: none;
+      padding: 6px 12px;
+      font-size: 12px;
+      color: var(--muted);
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .status.show { display: flex; }
+    .status.ok { color: var(--ok); }
+    .status.err { color: var(--err); }
+    .dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: #6c738a;
+      flex: 0 0 auto;
+      transition: background 0.2s;
+    }
+    .dot.connecting {
+      background: #f5a623;
+      animation: pulse 1.2s ease-in-out infinite;
+    }
+    .dot.ok { background: var(--ok); }
+    .dot.err { background: var(--err); }
+    #status-dot { display: none; }
+    #status-dot.connecting, #status-dot.ok, #status-dot.err { display: inline-block; }
+    #status-dot.ok { animation: pulseOk 2s ease-in-out infinite; }
+    @keyframes pulseOk {
+      0%, 100% { opacity: 1; box-shadow: 0 0 0 0 rgba(46, 204, 113, 0.4); }
+      50% { opacity: 0.7; box-shadow: 0 0 0 4px rgba(46, 204, 113, 0); }
+    }
+    @keyframes pulse {
+      0%, 100% { opacity: 1; box-shadow: 0 0 0 0 rgba(245, 166, 35, 0.45); }
+      50% { opacity: 0.55; box-shadow: 0 0 0 5px rgba(245, 166, 35, 0); }
+    }
+    .feed-wrap {
+      position: relative;
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+    .feed {
+      flex: 1;
+      overflow-y: auto;
+      padding: 10px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      user-select: text;
+    }
+    .entry {
+      border-left: 3px solid var(--accent);
+      padding-left: 10px;
+      animation: entryIn 0.28s ease-out;
+    }
+    @keyframes entryIn {
+      from { opacity: 0; transform: translateY(10px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+    .scroll-down-btn {
+      position: absolute;
+      right: 16px;
+      bottom: 14px;
+      width: 36px;
+      height: 36px;
+      border-radius: 50%;
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      color: var(--text);
+      font-size: 18px;
+      line-height: 1;
+      cursor: pointer;
+      box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35);
+      opacity: 0;
+      pointer-events: none;
+      transform: translateY(4px);
+      transition: opacity 0.2s, transform 0.2s;
+    }
+    .scroll-down-btn.visible {
+      opacity: 1;
+      pointer-events: auto;
+      transform: translateY(0);
+    }
+    .scroll-down-btn:hover { background: var(--border); }
+    .entry.me { border-left-color: var(--blue); }
+    .meta { font-size: 11px; color: var(--muted); }
+    .orig { margin-top: 2px; line-height: 1.4; }
+    .trans { margin-top: 3px; color: #ffb37a; line-height: 1.4; }
+    .entry.me .trans { color: #8ec5ff; }
+    @keyframes wordReveal {
+      from { opacity: 0; filter: blur(2.5px); transform: translateY(3px); }
+      to   { opacity: 1; filter: blur(0);     transform: translateY(0); }
+    }
+    .w {
+      display: inline-block;
+      opacity: 0;
+      animation: wordReveal 0.28s ease-out forwards;
+      white-space: pre;
+    }
+    .footer {
+      padding: 8px 12px;
+      background: var(--surface);
+      border-top: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 12px;
+      color: var(--muted);
+    }
+  </style>
+</head>
+<body>
+  <div class="top">
+    <div class="top-left">
+      <span id="status-dot" class="dot" title="Остановлено"></span>
+      <label class="chan-lbl"><input id="chk-partner" type="checkbox" checked /> Собеседник</label>
+      <div class="meter"><div id="m-partner" class="meter-fill"></div></div>
+      <label class="chan-lbl"><input id="chk-me" type="checkbox" checked /> Вы</label>
+      <div class="meter"><div id="m-me" class="meter-fill me"></div></div>
+    </div>
+    <div class="top-right">
+      <button id="btn-toggle-opts" class="btn btn-sec icon-btn" title="Язык и защита от эха">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="12" cy="12" r="3"></circle>
+          <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+        </svg>
+        <span id="opts-warn" class="warn-badge" style="display:none;"></span>
+      </button>
+      <button id="btn-start" class="btn">Старт</button>
+      <button id="btn-stop" class="btn btn-danger" style="display:none;">Стоп</button>
+    </div>
+  </div>
+
+  <div id="opts-panel">
+    <div class="opts-row">
+      <select id="partner-lang" class="sel" title="Язык собеседника">
+        <option value="английский">Английский</option>
+        <option value="немецкий">Немецкий</option>
+        <option value="испанский">Испанский</option>
+        <option value="французский">Французский</option>
+        <option value="китайский">Китайский</option>
+      </select>
+      <select id="audio-mode" class="sel" title="Защита от эха">
+        <option value="speakers">Колонки</option>
+        <option value="headphones">Наушники</option>
+      </select>
+    </div>
+    <div class="srv-row">
+      <span class="pill"><span class="dot" id="dot-dg"></span> Распознавание (Deepgram)</span>
+      <span class="pill"><span class="dot" id="dot-ds"></span> Перевод (DeepSeek)</span>
+      <button id="btn-opts-settings" class="btn btn-sec" style="display:none;padding:3px 8px;font-size:11px;">Настройки</button>
+    </div>
+  </div>
+
+  <div id="status-bar" class="status">
+    <span id="status-text"></span>
+    <button id="btn-open-settings" class="btn btn-sec" style="display:none;padding:3px 8px;font-size:11px;">Настройки</button>
+  </div>
+
+  <div class="feed-wrap">
+    <div id="feed" class="feed" style="font-size:14px;"></div>
+    <button id="btn-scroll-down" class="scroll-down-btn" title="Вниз">↓</button>
+  </div>
+
+  <div class="footer">
+    <div style="display:flex;gap:10px;align-items:center;">
+      <label style="display:flex;align-items:center;gap:4px;cursor:pointer;">
+        <input id="chk-ontop" type="checkbox" checked /> Поверх окон
+      </label>
+      <div style="display:flex;gap:4px;align-items:center;">
+        <button id="btn-font-dec" class="btn btn-sec" style="padding:2px 7px;">A-</button>
+        <button id="btn-font-inc" class="btn btn-sec" style="padding:2px 7px;">A+</button>
+      </div>
+    </div>
+    <div style="display:flex;gap:6px;">
+      <button id="btn-copy" class="btn btn-sec" style="padding:4px 9px;">Копировать</button>
+      <button id="btn-clear" class="btn btn-sec" style="padding:4px 9px;">Очистить</button>
+    </div>
+  </div>
+
+  <script>
+    const { invoke } = window.__TAURI__.core;
+    const { listen } = window.__TAURI__.event;
+
+    let fontSize = 14;
+    const dialogLines = [];
+
+    const feed = document.getElementById("feed");
+    const statusDot = document.getElementById("status-dot");
+    const scrollDownBtn = document.getElementById("btn-scroll-down");
+
+    function setDot(state, title) {
+      statusDot.className = state ? "dot " + state : "dot";
+      if (title !== undefined) statusDot.title = title;
+    }
+
+    let statusTimer = null;
+    function hideStatus() {
+      clearTimeout(statusTimer);
+      statusTimer = null;
+      document.getElementById("status-bar").className = "status";
+    }
+    function showStatus(text, kind = "", opts = {}) {
+      clearTimeout(statusTimer);
+      statusTimer = null;
+      const bar = document.getElementById("status-bar");
+      bar.className = "status show" + (kind ? " " + kind : "");
+      document.getElementById("status-text").textContent = text;
+      document.getElementById("btn-open-settings").style.display = opts.settings ? "inline-block" : "none";
+      if (!opts.persist) {
+        statusTimer = setTimeout(hideStatus, 2200);
+      }
+    }
+
+    const isNearBottom = () => feed.scrollHeight - feed.scrollTop - feed.clientHeight < 48;
+
+    let scrollAnim = null;
+    let lastScrollTop = -1;
+
+    function cancelScrollAnimation() {
+      if (scrollAnim !== null) {
+        cancelAnimationFrame(scrollAnim);
+        scrollAnim = null;
+      }
+    }
+
+    function smoothScrollToBottom(durationMs = 380) {
+      cancelScrollAnimation();
+      const startTop = feed.scrollTop;
+      const targetTop = feed.scrollHeight - feed.clientHeight;
+      const distance = targetTop - startTop;
+      if (distance <= 0) return;
+      const startTime = performance.now();
+      const step = (now) => {
+        const t = Math.min(1, (now - startTime) / durationMs);
+        feed.scrollTop = startTop + distance * (1 - Math.pow(1 - t, 3));
+        lastScrollTop = feed.scrollTop;
+        if (t < 1) {
+          scrollAnim = requestAnimationFrame(step);
+        } else {
+          scrollAnim = null;
+        }
+      };
+      scrollAnim = requestAnimationFrame(step);
+    }
+
+    feed.addEventListener("scroll", () => {
+      if (scrollAnim !== null) {
+        if (Math.abs(feed.scrollTop - lastScrollTop) <= 1) {
+          scrollDownBtn.classList.remove("visible");
+          return;
+        }
+        cancelScrollAnimation();
+      }
+      scrollDownBtn.classList.toggle("visible", !isNearBottom());
+    });
+
+    scrollDownBtn.addEventListener("click", () => {
+      smoothScrollToBottom(320);
+      scrollDownBtn.classList.remove("visible");
+    });
+
+    function syncOptions() {
+      invoke("set_live_options", {
+        partner: document.getElementById("chk-partner").checked,
+        me: document.getElementById("chk-me").checked,
+        speakers: document.getElementById("audio-mode").value === "speakers",
+      }).catch(() => {});
+    }
+
+    document.getElementById("chk-partner").addEventListener("change", syncOptions);
+    document.getElementById("chk-me").addEventListener("change", syncOptions);
+    document.getElementById("audio-mode").addEventListener("change", syncOptions);
+
+    document.getElementById("chk-ontop").addEventListener("change", (e) => {
+      invoke("set_always_on_top", { enabled: e.target.checked }).catch(() => {});
+    });
+
+    document.getElementById("btn-font-dec").addEventListener("click", () => {
+      fontSize = Math.max(11, fontSize - 1);
+      document.getElementById("feed").style.fontSize = fontSize + "px";
+    });
+    document.getElementById("btn-font-inc").addEventListener("click", () => {
+      fontSize = Math.min(24, fontSize + 1);
+      document.getElementById("feed").style.fontSize = fontSize + "px";
+    });
+
+    document.getElementById("btn-open-settings").addEventListener("click", () => {
+      invoke("open_settings_window").catch(() => {});
+    });
+
+    document.getElementById("btn-opts-settings").addEventListener("click", () => {
+      invoke("open_settings_window").catch(() => {});
+    });
+
+    function setSrvDot(el, hasKey) {
+      el.className = "dot " + (hasKey ? "ok" : "err");
+      el.title = hasKey ? "Ключ настроен" : "Ключ не задан";
+    }
+
+    async function checkServiceKeys() {
+      try {
+        const s = await invoke("get_settings");
+        const hasDg = !!((s.deepgram_api_key || "")).trim();
+        const hasDs = !!((s.deepseek_api_key || (s.api_keys && s.api_keys.deepseek)) || "").trim();
+        setSrvDot(document.getElementById("dot-dg"), hasDg);
+        setSrvDot(document.getElementById("dot-ds"), hasDs);
+        const missing = !hasDg || !hasDs;
+        document.getElementById("opts-warn").style.display = missing ? "inline-block" : "none";
+        document.getElementById("btn-opts-settings").style.display = missing ? "inline-block" : "none";
+      } catch (e) {
+        // leave indicators neutral if settings are unavailable
+      }
+    }
+
+    document.getElementById("btn-toggle-opts").addEventListener("click", () => {
+      const panel = document.getElementById("opts-panel");
+      panel.classList.toggle("open");
+      if (panel.classList.contains("open")) checkServiceKeys();
+    });
+
+    document.getElementById("btn-start").addEventListener("click", async () => {
+      const lang = document.getElementById("partner-lang").value;
+      const setBtn = document.getElementById("btn-open-settings");
+      setBtn.style.display = "none";
+      syncOptions();
+      hideStatus();
+      setDot("connecting", "Подключение…");
+      try {
+        await invoke("start_live_subtitles", { mode: lang });
+        document.getElementById("btn-start").style.display = "none";
+        document.getElementById("btn-stop").style.display = "inline-block";
+        setDot("ok", "в эфире");
+        hideStatus();
+      } catch (err) {
+        const msg = String(err);
+        setDot("err", msg);
+        showStatus(msg, "err", { settings: msg.includes("Настройках"), persist: true });
+      }
+    });
+
+    document.getElementById("btn-stop").addEventListener("click", async () => {
+      await invoke("stop_live_subtitles");
+      document.getElementById("btn-start").style.display = "inline-block";
+      document.getElementById("btn-stop").style.display = "none";
+      hideStatus();
+      setDot("", "Остановлено");
+    });
+
+    document.getElementById("btn-clear").addEventListener("click", () => {
+      document.getElementById("feed").innerHTML = "";
+      dialogLines.length = 0;
+    });
+
+    document.getElementById("btn-copy").addEventListener("click", async () => {
+      if (!dialogLines.length) return;
+      await navigator.clipboard.writeText(dialogLines.join("\n\n"));
+      showStatus("Диалог скопирован", "ok");
+    });
+
+    listen("live-levels", (e) => {
+      const { partner, me } = e.payload;
+      document.getElementById("m-partner").style.width = Math.min(100, partner * 1600) + "%";
+      document.getElementById("m-me").style.width = Math.min(100, me * 1600) + "%";
+    });
+
+    listen("live-subtitle", (e) => {
+      const { speaker, original, translated, timestamp } = e.payload;
+      const who = speaker === "me" ? "Вы" : "Собеседник";
+      dialogLines.push(`[${timestamp}] ${who}: ${original}` + (translated ? `\n→ ${translated}` : ""));
+
+      const shouldAutoScroll = isNearBottom();
+      const div = document.createElement("div");
+      div.className = "entry" + (speaker === "me" ? " me" : "");
+      div.innerHTML = `
+        <div class="meta">${who} · ${escapeHtml(timestamp)}</div>
+        <div class="orig">${renderWordsHtml(original, 0, 38)}</div>
+        ${translated ? `<div class="trans">${renderWordsHtml(translated, 120, 38)}</div>` : ""}
+      `;
+      feed.appendChild(div);
+      if (shouldAutoScroll) {
+        smoothScrollToBottom(380);
+      } else {
+        scrollDownBtn.classList.add("visible");
+      }
+    });
+
+    function renderWordsHtml(text, startDelayMs = 0, stepMs = 40) {
+      const tokens = (text || "").match(/\S+\s*/g) || [text || ""];
+      return tokens.map((tok, i) =>
+        `<span class="w" style="animation-delay:${startDelayMs + i * stepMs}ms">${escapeHtml(tok)}</span>`
+      ).join("");
+    }
+
+    function escapeHtml(str) {
+      return (str || "").replace(/[&<>"']/g, c => ({
+        "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+      })[c]);
+    }
+
+    checkServiceKeys();
+  </script>
+</body>
+</html>

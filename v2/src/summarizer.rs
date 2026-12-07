@@ -10,9 +10,25 @@ const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 /// Summarizes a transcript using the configured LLM provider from `settings.json`
 /// (supports `perplexity`, `openai`, `deepseek` via OpenAI-compatible chat completions).
 pub fn summarize_text(settings: &Settings, transcript: &str) -> Result<String, String> {
+    run_llm_prompt(
+        settings,
+        transcript,
+        "Ты — опытный редактор. Сделай структурированный конспект расшифровки на русском языке: 1) Главная суть (2-3 предложения), 2) Ключевые тезисы списком, 3) Договорённости и задачи (если есть). Пиши чётко и без воды.",
+    )
+}
+
+pub fn translate_text(settings: &Settings, transcript: &str) -> Result<String, String> {
+    run_llm_prompt(
+        settings,
+        transcript,
+        "Переведи следующий текст на естественный русский язык, сохраняя структуру и абзацы. Выведи только перевод, без вступлений и пояснений.",
+    )
+}
+
+fn run_llm_prompt(settings: &Settings, transcript: &str, system_prompt: &str) -> Result<String, String> {
     let text = transcript.trim();
     if text.is_empty() {
-        return Err("Нет текста для саммари".to_string());
+        return Err("Сначала расшифруйте файл или выберите запись из истории.".to_string());
     }
 
     let provider = settings.default_provider.trim().to_lowercase();
@@ -23,7 +39,7 @@ pub fn summarize_text(settings: &Settings, transcript: &str) -> Result<String, S
         "messages": [
             {
                 "role": "system",
-                "content": "Ты — опытный редактор. Сделай структурированный конспект расшифровки на русском языке: 1) Главная суть (2-3 предложения), 2) Ключевые тезисы списком, 3) Договорённости и задачи (если есть). Пиши чётко и без воды."
+                "content": system_prompt
             },
             {
                 "role": "user",
@@ -104,20 +120,23 @@ fn resolve_provider(
             .unwrap_or_default()
     };
 
+    let deepseek_key = if !settings.deepseek_api_key.trim().is_empty() {
+        settings.deepseek_api_key.trim().to_string()
+    } else {
+        key_from_map("deepseek")
+    };
+
     let (ep, model, key) = match provider {
         "openai" => (
             "https://api.openai.com/v1/chat/completions",
             "gpt-4o-mini",
             key_from_map("openai"),
         ),
-        "deepseek" => {
-            let k = if !settings.deepseek_api_key.trim().is_empty() {
-                settings.deepseek_api_key.trim().to_string()
-            } else {
-                key_from_map("deepseek")
-            };
-            ("https://api.deepseek.com/chat/completions", "deepseek-chat", k)
-        }
+        "deepseek" => (
+            "https://api.deepseek.com/chat/completions",
+            "deepseek-chat",
+            deepseek_key.clone(),
+        ),
         _ => (
             "https://api.perplexity.ai/chat/completions",
             "sonar",
@@ -125,9 +144,17 @@ fn resolve_provider(
         ),
     };
 
+    if key.is_empty() && !deepseek_key.is_empty() {
+        return Ok((
+            "https://api.deepseek.com/chat/completions",
+            "deepseek-chat",
+            deepseek_key,
+        ));
+    }
+
     if key.is_empty() {
         return Err(format!(
-            "Не задан API-ключ для провайдера «{provider}». Добавьте его в Настройках или settings.json."
+            "Нет API-ключа ни для «{provider}», ни для DeepSeek. Добавьте ключ выбранного провайдера или DeepSeek в Настройках (значок шестерёнки справа вверху)."
         ));
     }
     Ok((ep, model, key))
