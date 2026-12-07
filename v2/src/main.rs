@@ -716,6 +716,12 @@ fn main() {
                 })
                 .build(app)?;
 
+            if let Some(sub_win) = app.get_webview_window("subtitles") {
+                if let Ok(icon) = tauri::image::Image::from_bytes(include_bytes!("../icons/live_subtitles.png")) {
+                    let _ = sub_win.set_icon(icon);
+                }
+            }
+
             Ok(())
         })
         .on_window_event(|window, event| {
