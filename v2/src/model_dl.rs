@@ -20,6 +20,7 @@ pub fn ensure_model_downloaded(cache_dir: &Path) -> Result<(PathBuf, PathBuf), S
     let archive = cache_dir.join("gigaam-v3-e2e-ctc.tar.bz2");
     let partial = cache_dir.join("gigaam-v3-e2e-ctc.tar.bz2.part");
     let _ = fs::remove_file(&partial);
+    let _ = fs::remove_file(&archive); // stale archive from an interrupted run: rename won't overwrite on Windows
     log::info!("Downloading GigaAM v3_e2e_ctc ONNX to {:?}...", archive);
 
     let status = Command::new(&curl)
