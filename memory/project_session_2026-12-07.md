@@ -22,3 +22,15 @@
 
 - Локальный гейт `.githooks/` (`dual-review.ps1`, `pre-push`) обновлён по образцу `excicon-site` (Antigravity + Codex, без Claude).
 - Старые локальные коммиты убраны из `main`; резервная копия сохранена в локальной ветке `backup-before-cleanup-20261207`.
+
+
+## Вечерняя сессия — релиз VoiceType Studio 2.0.0 (Rust + Tauri v2 + ONNX)
+
+- **Опубликован релиз `v2.0.0` (Latest):** https://github.com/maslovserg-hub/voicetype-studio/releases/tag/v2.0.0 (`VoiceTypeStudio_release.zip` ~12.2 МБ, `VoiceTypeStudio_update.zip`, `deps.txt`, `VoiceTypeStudio.exe`). Совместим с `tools/VoiceTypeStudio-Update.bat` для обновления с v1.
+- **Диктовка (Ветка 1):** ровный пословный ввод через Clipboard + `Ctrl+V` + `VK_SPACE` (`v2/src/win_input.rs`) — решает гонку буфера в Electron/Codex, проблему съеденных пробелов в Microsoft Word (Smart Cut and Paste) и срабатывания Punto Switcher; сохраняет/восстанавливает все форматы буфера (скриншоты, файлы, HTML, текст).
+- **Транскриптор и Настройки (Ветка 2):** добавлены выбор языка (`Русский` на GigaAM / `Другой язык` на Yandex SpeechKit `v2/src/speechkit.rs`), кнопка «Перевести», DeepSeek для саммари и перевода (с автофоллбэком на DeepSeek), Настройки разбиты по понятным разделам с подсказками; иконка `ⓘ` убрана из шапки («О программе» только в трее).
+- **Живые субтитры (Ветка 3):** отдельное компактное окно поверх окон (`v2/ui/subtitles.html`) с фирменной иконкой `v2/icons/live_subtitles.png` из `assets/live_subtitles.ico`; двусторонний перевод созвонов (Собеседник: WASAPI loopback → Deepgram → DeepSeek; Вы: микрофон с EchoGate → GigaAM → DeepSeek), шапка в 1 строку с SVG-шестерёнкой и проверкой готовности сервисов, плавное пословное проявление текста, умный автоскролл с кнопкой `↓`, тёмные скроллбары с `cursor: default`.
+- **Окружение:** обновлён `%APPDATA%\VoiceTypeStudio\VoiceTypeStudio.exe` до `v2.0.0`, удалена старая отдельная программа `C:\Users\Сергей\AppData\Local\LiveSubtitles` и её ярлык из «Пуска».
+- **Коммиты в `origin/main`:** `e9c1d7c`, `92380c0`, `396b12f` (10/10 Rust unit-тестов зелёные).
+- **Решение по Помощнику коуча (Coach Assistant):** в VoiceType Studio его НЕ добавляем — это будет отдельная программа. Основной функционал VoiceType Studio 2.0.0 полностью завершён.
+- **Идея на следующую сессию:** провести полноценное исследование рынка (`niche-validator`) — спрос, конкуренты, каналы продаж и формат монетизации VoiceType Studio 2.0 (ориентир: разовая продажа 990–1 990 ₽ для РФ-рынка на Windows).
