@@ -23,7 +23,7 @@ from .version import __version__
 logger = logging.getLogger(__name__)
 
 LATEST_API = (
-    "https://api.github.com/repos/maslovserg-hub/voicetype-studio/releases/latest"
+    "https://api.github.com/repos/maslovserg-hub/voicetype-studio-releases/releases/latest"
 )
 SCRIPT_NAME = "VoiceTypeStudio-Update.bat"
 

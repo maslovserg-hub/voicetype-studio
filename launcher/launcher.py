@@ -56,7 +56,7 @@ import zipfile
 
 # TODO(release): point this at the real GitHub Releases asset before publish.
 APP_URL = (
-    "https://github.com/maslovserg-hub/voicetype-studio/releases/latest/download/"
+    "https://github.com/maslovserg-hub/voicetype-studio-releases/releases/latest/download/"
     "VoiceTypeStudio_release.zip"
 )
 INSTALL_DIR = os.path.join(

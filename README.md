@@ -27,7 +27,7 @@ Windows-приложение для распознавания и обработ
 
 ## Установка и обновление
 
-- **Установка:** `VoiceTypeStudio-Setup.exe` из [последнего релиза](https://github.com/maslovserg-hub/voicetype-studio/releases/latest).
+- **Установка:** `VoiceTypeStudio-Setup.exe` из [последнего релиза](https://github.com/maslovserg-hub/voicetype-studio-releases/releases/latest).
 - **Обновление:** в программе — «Транскриптор» → ⚙ Настройки → «Проверить обновления» → «Обновить».
 - **Если кнопки ещё нет** (версия старее 1.0.3): скачайте `VoiceTypeStudio-Update.bat` из релиза и запустите двойным кликом — он сам закроет программу, скачает новую версию и запустит её.
 

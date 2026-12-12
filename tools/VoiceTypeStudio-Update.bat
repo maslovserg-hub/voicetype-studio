@@ -17,9 +17,9 @@ set "DIR=%APPDATA%\VoiceTypeStudio"
 rem ASCII-only path: tar mangles Cyrillic in arguments (C:\Users\Сергей\...).
 set "ZIP=%SystemDrive%\ProgramData\VoiceTypeStudio_update.zip"
 set "DEPS=%SystemDrive%\ProgramData\VoiceTypeStudio_deps.txt"
-set "URL=https://github.com/maslovserg-hub/voicetype-studio/releases/latest/download/VoiceTypeStudio_release.zip"
-set "SMALL_URL=https://github.com/maslovserg-hub/voicetype-studio/releases/latest/download/VoiceTypeStudio_update.zip"
-set "DEPS_URL=https://github.com/maslovserg-hub/voicetype-studio/releases/latest/download/deps.txt"
+set "URL=https://github.com/maslovserg-hub/voicetype-studio-releases/releases/latest/download/VoiceTypeStudio_release.zip"
+set "SMALL_URL=https://github.com/maslovserg-hub/voicetype-studio-releases/releases/latest/download/VoiceTypeStudio_update.zip"
+set "DEPS_URL=https://github.com/maslovserg-hub/voicetype-studio-releases/releases/latest/download/deps.txt"
 set "SIZE=примерно 220 МБ"
 
 echo.

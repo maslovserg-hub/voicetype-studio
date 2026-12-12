@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use std::process::Command;
 
 const LATEST_API: &str =
-    "https://api.github.com/repos/maslovserg-hub/voicetype-studio/releases/latest";
+    "https://api.github.com/repos/maslovserg-hub/voicetype-studio-releases/releases/latest";
 const SCRIPT_NAME: &str = "VoiceTypeStudio-Update.bat";
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
