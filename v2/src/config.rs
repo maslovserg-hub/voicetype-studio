@@ -1,7 +1,22 @@
 use std::env;
 use std::path::{Path, PathBuf};
 
+use crate::settings::AsrModel;
+
 const GIGAAM_POINTER_FILE: &str = "gigaam_cache_path.txt";
+const V3_DIR: &str = "sherpa-onnx-nemo-ctc-punct-giga-am-v3-russian-2025-12-16";
+const V4_DIR: &str = "sherpa-onnx-nemo-transducer-punct-giga-am-v4-ru-en-2026-11-28";
+
+#[derive(Debug, Clone)]
+pub enum OnnxModelFiles {
+    Ctc { model: PathBuf, tokens: PathBuf },
+    Transducer {
+        encoder: PathBuf,
+        decoder: PathBuf,
+        joiner: PathBuf,
+        tokens: PathBuf,
+    },
+}
 
 #[derive(Debug, Clone)]
 pub struct AppConfig {
@@ -27,50 +42,84 @@ impl AppConfig {
         self.data_dir.join("history.db")
     }
 
-    /// Find `model.int8.onnx` (or `model.onnx`) and `tokens.txt` for GigaAM v3_e2e_ctc.
-    pub fn find_onnx_model(&self) -> Option<(PathBuf, PathBuf)> {
-        let mut candidates = vec![
-            self.gigaam_cache_dir.clone(),
-            self.gigaam_cache_dir
-                .join("sherpa-onnx-nemo-ctc-punct-giga-am-v3-russian-2025-12-16"),
-        ];
-        if let Ok(exe) = env::current_exe() {
-            if let Some(dir) = exe.parent() {
-                candidates.push(dir.join("models"));
-                candidates.push(
-                    dir.join("models")
-                        .join("sherpa-onnx-nemo-ctc-punct-giga-am-v3-russian-2025-12-16"),
-                );
-            }
-        }
-        // Dev fallback: poc-rust/models
-        candidates.push(PathBuf::from(
-            r"c:\Projects\voicetype-studio\poc-rust\models\sherpa-onnx-nemo-ctc-punct-giga-am-v3-russian-2025-12-16",
-        ));
+    pub fn find_onnx_model(&self, asr_model: &AsrModel) -> Option<OnnxModelFiles> {
+        let exe_dir = env::current_exe()
+            .ok()
+            .and_then(|exe| exe.parent().map(Path::to_path_buf));
 
-        for dir in candidates {
-            if let Some(pair) = check_model_dir(&dir) {
-                return Some(pair);
+        match asr_model {
+            AsrModel::V3 => {
+                let mut candidates = vec![
+                    self.gigaam_cache_dir.clone(),
+                    self.gigaam_cache_dir.join(V3_DIR),
+                ];
+                if let Some(dir) = &exe_dir {
+                    candidates.push(dir.join("models"));
+                    candidates.push(dir.join("models").join(V3_DIR));
+                }
+                // Dev fallback: poc-rust/models
+                candidates.push(
+                    PathBuf::from(r"c:\Projects\voicetype-studio\poc-rust\models").join(V3_DIR),
+                );
+
+                for dir in candidates {
+                    if let Some(files) = check_ctc_dir(&dir) {
+                        return Some(files);
+                    }
+                }
+                None
+            }
+            AsrModel::V4 => {
+                let mut candidates = vec![self.gigaam_cache_dir.join(V4_DIR)];
+                if let Some(dir) = &exe_dir {
+                    candidates.push(dir.join("models").join(V4_DIR));
+                }
+                // Dev fallback: poc-rust/models
+                candidates.push(
+                    PathBuf::from(r"c:\Projects\voicetype-studio\poc-rust\models").join(V4_DIR),
+                );
+
+                for dir in candidates {
+                    if let Some(files) = check_transducer_dir(&dir) {
+                        return Some(files);
+                    }
+                }
+                None
             }
         }
-        None
     }
 }
 
-fn check_model_dir(dir: &Path) -> Option<(PathBuf, PathBuf)> {
+fn existing_first(dir: &Path, names: &[&str]) -> Option<PathBuf> {
+    names
+        .iter()
+        .map(|name| dir.join(name))
+        .find(|path| path.is_file())
+}
+
+fn check_ctc_dir(dir: &Path) -> Option<OnnxModelFiles> {
     let tokens = dir.join("tokens.txt");
     if !tokens.is_file() {
         return None;
     }
-    let int8 = dir.join("model.int8.onnx");
-    if int8.is_file() {
-        return Some((int8, tokens));
+    let model = existing_first(dir, &["model.int8.onnx", "model.onnx"])?;
+    Some(OnnxModelFiles::Ctc { model, tokens })
+}
+
+fn check_transducer_dir(dir: &Path) -> Option<OnnxModelFiles> {
+    let tokens = dir.join("tokens.txt");
+    if !tokens.is_file() {
+        return None;
     }
-    let fp32 = dir.join("model.onnx");
-    if fp32.is_file() {
-        return Some((fp32, tokens));
-    }
-    None
+    let encoder = existing_first(dir, &["encoder.int8.onnx", "encoder.onnx"])?;
+    let decoder = existing_first(dir, &["decoder.onnx", "decoder.int8.onnx"])?;
+    let joiner = existing_first(dir, &["joiner.onnx", "joiner.int8.onnx"])?;
+    Some(OnnxModelFiles::Transducer {
+        encoder,
+        decoder,
+        joiner,
+        tokens,
+    })
 }
 
 fn env_path(name: &str, default: PathBuf) -> PathBuf {

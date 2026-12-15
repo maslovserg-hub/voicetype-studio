@@ -26,7 +26,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicIsize, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tauri::image::Image;
 use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
@@ -401,8 +401,10 @@ impl StreamSession {
 fn start_dictation_engine(
     asr_engine: Arc<asr::AsrEngine>,
     shared_settings: Arc<RwLock<settings::Settings>>,
+    active_asr_model: settings::AsrModel,
 ) {
     let target_hwnd = Arc::new(AtomicIsize::new(0));
+    let last_dictation: Arc<Mutex<Option<(isize, Instant, bool)>>> = Arc::new(Mutex::new(None));
     let stream_session = Arc::new(Mutex::new(StreamSession::new()));
     let audio_state_holder: Arc<std::sync::OnceLock<Arc<audio::SharedAudioState>>> =
         Arc::new(std::sync::OnceLock::new());
@@ -412,6 +414,8 @@ fn start_dictation_engine(
     let state_for_flush = audio_state_holder.clone();
     let session_for_flush = stream_session.clone();
     let settings_for_flush = shared_settings.clone();
+    let last_dictation_for_flush = last_dictation.clone();
+    let active_asr_model_for_flush = active_asr_model.clone();
 
     let flush_cb: audio::FlushCallback = Arc::new(move |utt_id: u64, raw_audio: Vec<f32>| {
         let trimmed = audio::trim_trailing_silence(&raw_audio);
@@ -423,17 +427,27 @@ fn start_dictation_engine(
         sess.ensure_utterance(utt_id);
 
         let raw_text = asr_for_flush.transcribe(&norm, audio::SAMPLE_RATE);
-        let cleaned = text_clean::clean_dictation_text(&raw_text);
         let cancelled = state_for_flush
             .get()
             .map(|s| s.cancelled.load(Ordering::SeqCst))
             .unwrap_or(false);
         let hwnd = hwnd_for_flush.load(Ordering::SeqCst);
 
-        let (mode, delay_ms) = {
+        let (mode, delay_ms, it_replacements, remove_fillers) = {
             let s = settings_for_flush.read().unwrap();
-            (s.dictation_mode.clone(), s.typing_delay_ms)
+            (
+                s.dictation_mode.clone(),
+                s.typing_delay_ms,
+                s.it_replacements,
+                s.remove_fillers,
+            )
         };
+        let cleaned = text_clean::clean_dictation_text_with_options(
+            &raw_text,
+            active_asr_model_for_flush == settings::AsrModel::V4,
+            it_replacements,
+            remove_fillers,
+        );
 
         let to_type = if mode == settings::DictationMode::Streaming {
             sess.agreement.finalize(&cleaned)
@@ -449,6 +463,20 @@ fn start_dictation_engine(
         if let Some(text) = to_type {
             log::info!("dictation emit={:?} mode={:?} cancelled={}", text, mode, cancelled);
             if !text.is_empty() && !cancelled {
+                let mut text = text;
+                let is_streaming = mode == settings::DictationMode::Streaming;
+                if !is_streaming {
+                    let tracker = last_dictation_for_flush.lock().unwrap();
+                    if let Some((last_hwnd, last_time, last_ended_with_space)) = *tracker {
+                        if last_hwnd == hwnd
+                            && last_time.elapsed() < Duration::from_secs(60)
+                            && !last_ended_with_space
+                            && !text.starts_with(char::is_whitespace)
+                        {
+                            text.insert(0, ' ');
+                        }
+                    }
+                }
                 let cadence = match mode {
                     settings::DictationMode::Instant => None,
                     settings::DictationMode::Smooth | settings::DictationMode::Streaming => {
@@ -456,6 +484,13 @@ fn start_dictation_engine(
                     }
                 };
                 win_input::type_text(&text, hwnd, cadence);
+                if !is_streaming {
+                    *last_dictation_for_flush.lock().unwrap() = Some((
+                        hwnd,
+                        Instant::now(),
+                        text.ends_with(char::is_whitespace),
+                    ));
+                }
             }
         }
     });
@@ -470,6 +505,7 @@ fn start_dictation_engine(
         let sess_live = stream_session.clone();
         let hwnd_live = target_hwnd.clone();
         let settings_live = shared_settings.clone();
+        let active_asr_model_for_live = active_asr_model.clone();
         thread::Builder::new()
             .name("live-streaming".into())
             .spawn(move || loop {
@@ -499,7 +535,16 @@ fn start_dictation_engine(
                 }
                 sess.ensure_utterance(utt_id);
                 let raw_text = asr_live.transcribe(&norm, audio::SAMPLE_RATE);
-                let cleaned = text_clean::clean_dictation_text(&raw_text);
+                let (it_replacements, remove_fillers) = {
+                    let s = settings_live.read().unwrap();
+                    (s.it_replacements, s.remove_fillers)
+                };
+                let cleaned = text_clean::clean_dictation_text_with_options(
+                    &raw_text,
+                    active_asr_model_for_live == settings::AsrModel::V4,
+                    it_replacements,
+                    remove_fillers,
+                );
                 if st.cancelled.load(Ordering::SeqCst) {
                     continue;
                 }
@@ -570,10 +615,12 @@ fn main() {
         return;
     }
 
-    let (model_path, tokens_path) = match cfg.find_onnx_model() {
-        Some(pair) => pair,
-        None => match model_dl::ensure_model_downloaded(&cfg.gigaam_cache_dir) {
-            Ok(pair) => pair,
+    let initial_settings = settings::load(&cfg.settings_path());
+
+    let model_files = match cfg.find_onnx_model(&initial_settings.asr_model) {
+        Some(files) => files,
+        None => match model_dl::ensure_model_downloaded(&cfg.gigaam_cache_dir, &initial_settings.asr_model) {
+            Ok(files) => files,
             Err(e) => {
                 log::error!("Failed to download GigaAM ONNX model: {e}");
                 show_error_dialog(
@@ -588,8 +635,8 @@ fn main() {
         },
     };
 
-    log::info!("Loading GigaAM ONNX from {:?}", model_path);
-    let asr_engine = match asr::AsrEngine::load(&model_path, &tokens_path) {
+    log::info!("Loading GigaAM ONNX from {:?}", model_files);
+    let asr_engine = match asr::AsrEngine::load(&model_files) {
         Ok(engine) => Arc::new(engine),
         Err(e) => {
             log::error!("Failed to initialize ASR engine: {e}");
@@ -598,10 +645,11 @@ fn main() {
         }
     };
 
-    let loaded_settings = Arc::new(RwLock::new(settings::load(&cfg.settings_path())));
+    let active_asr_model = initial_settings.asr_model.clone();
+    let loaded_settings = Arc::new(RwLock::new(initial_settings));
 
     // Start background dictation engine (Right Ctrl + overlay + mic watchdog)
-    start_dictation_engine(asr_engine.clone(), loaded_settings.clone());
+    start_dictation_engine(asr_engine.clone(), loaded_settings.clone(), active_asr_model);
 
     let app_state = AppState {
         cfg,

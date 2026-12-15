@@ -1,6 +1,7 @@
-use std::path::Path;
 use std::sync::Mutex;
 use std::time::Instant;
+
+use crate::config::OnnxModelFiles;
 
 pub struct AsrEngine {
     recognizer: Mutex<sherpa_onnx::OfflineRecognizer>,
@@ -11,16 +12,37 @@ unsafe impl Send for AsrEngine {}
 unsafe impl Sync for AsrEngine {}
 
 impl AsrEngine {
-    pub fn load(model_path: &Path, tokens_path: &Path) -> Result<Self, String> {
+    pub fn load(files: &OnnxModelFiles) -> Result<Self, String> {
         let t0 = Instant::now();
         let mut config = sherpa_onnx::OfflineRecognizerConfig::default();
-        config.model_config.nemo_ctc.model = Some(model_path.to_string_lossy().into_owned());
-        config.model_config.tokens = Some(tokens_path.to_string_lossy().into_owned());
+        match files {
+            OnnxModelFiles::Ctc { model, tokens } => {
+                config.model_config.nemo_ctc.model =
+                    Some(model.to_string_lossy().into_owned());
+                config.model_config.tokens = Some(tokens.to_string_lossy().into_owned());
+            }
+            OnnxModelFiles::Transducer {
+                encoder,
+                decoder,
+                joiner,
+                tokens,
+            } => {
+                config.model_config.transducer.encoder =
+                    Some(encoder.to_string_lossy().into_owned());
+                config.model_config.transducer.decoder =
+                    Some(decoder.to_string_lossy().into_owned());
+                config.model_config.transducer.joiner =
+                    Some(joiner.to_string_lossy().into_owned());
+                config.model_config.model_type = Some("nemo_transducer".to_string());
+                config.model_config.tokens = Some(tokens.to_string_lossy().into_owned());
+                config.feat_config.feature_dim = 64;
+            }
+        }
         config.model_config.num_threads = 4;
         config.model_config.provider = Some("cpu".to_string());
 
         let recognizer = sherpa_onnx::OfflineRecognizer::create(&config)
-            .ok_or_else(|| format!("Failed to create OfflineRecognizer for {:?}", model_path))?;
+            .ok_or_else(|| format!("Failed to create OfflineRecognizer for {:?}", files))?;
 
         log::info!("GigaAM ONNX loaded in {} ms", t0.elapsed().as_millis());
         Ok(Self {

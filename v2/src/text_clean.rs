@@ -21,6 +21,105 @@ fn en_short() -> &'static HashSet<&'static str> {
     })
 }
 
+static IT_REPLACEMENTS: &[(&str, &str)] = &[
+    ("пул реквест", "pull request"),
+    ("пулл реквест", "pull request"),
+    ("мердж реквест", "merge request"),
+    ("чат джипити", "ChatGPT"),
+    ("виэс код", "VS Code"),
+    ("вс код", "VS Code"),
+    ("си ай си ди", "CI/CD"),
+    ("гитхаб", "GitHub"),
+    ("гитлаб", "GitLab"),
+    ("докер", "Docker"),
+    ("кубернетес", "Kubernetes"),
+    ("тайпскрипт", "TypeScript"),
+    ("джаваскрипт", "JavaScript"),
+    ("постгрес", "Postgres"),
+    ("редис", "Redis"),
+    ("чатгпт", "ChatGPT"),
+    ("джипити", "GPT"),
+    ("джемини", "Gemini"),
+    ("джейсон", "JSON"),
+    ("ямл", "YAML"),
+    ("вебхук", "webhook"),
+    ("эндпоинт", "endpoint"),
+    ("фронтенд", "frontend"),
+    ("бэкенд", "backend"),
+    ("деплой", "deploy"),
+    ("коммит", "commit"),
+];
+
+static RE_IT: OnceLock<Regex> = OnceLock::new();
+static RE_WORD: OnceLock<Regex> = OnceLock::new();
+
+fn it_regex() -> &'static Regex {
+    RE_IT.get_or_init(|| {
+        let mut alternatives: Vec<String> = IT_REPLACEMENTS
+            .iter()
+            .map(|(spoken, _)| {
+                spoken
+                    .split_whitespace()
+                    .map(|word| {
+                        word.chars()
+                            .map(|c| if c == 'е' { "[её]".to_string() } else { regex::escape(&c.to_string()) })
+                            .collect::<String>()
+                    })
+                    .collect::<Vec<_>>()
+                    .join(r"\s+")
+            })
+            .collect();
+        // Longer phrases first so multi-word terms win over their single-word tails.
+        alternatives.sort_by_key(|p| std::cmp::Reverse(p.chars().count()));
+        Regex::new(&format!(r"(?i)\b(?:{})\b", alternatives.join("|"))).unwrap()
+    })
+}
+
+fn normalize_it_match(s: &str) -> String {
+    s.split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase()
+        .replace('ё', "е")
+}
+
+fn apply_it_replacements(input: &str) -> String {
+    it_regex()
+        .replace_all(input, |caps: &regex::Captures| {
+            let key = normalize_it_match(&caps[0]);
+            IT_REPLACEMENTS
+                .iter()
+                .find(|(spoken, _)| *spoken == key)
+                .map(|(_, replacement)| (*replacement).to_string())
+                .unwrap_or_else(|| caps[0].to_string())
+        })
+        .into_owned()
+}
+
+fn remove_duplicate_words(input: &str) -> String {
+    let re_word = RE_WORD.get_or_init(|| Regex::new(r"\p{L}+").unwrap());
+    let mut out = String::with_capacity(input.len());
+    let mut last_end = 0;
+    let mut last_word: Option<String> = None;
+    for m in re_word.find_iter(input) {
+        let gap = &input[last_end..m.start()];
+        let word = m.as_str();
+        let lower = word.to_lowercase();
+        let is_dup = last_word.as_deref() == Some(lower.as_str())
+            && gap.chars().all(|c| c.is_whitespace());
+        if is_dup {
+            last_end = m.end();
+            continue;
+        }
+        out.push_str(gap);
+        out.push_str(word);
+        last_word = Some(lower);
+        last_end = m.end();
+    }
+    out.push_str(&input[last_end..]);
+    out
+}
+
 /// 1-to-1 port of `desktop.dictation.clean_dictation_text`:
 /// - Drops garbage Latin tokens (keeps `_EN_SHORT` or words len >= 3 with >= 2 vowels)
 /// - Drops ghost leading `ы`/`Ы` before a Russian letter
@@ -28,6 +127,15 @@ fn en_short() -> &'static HashSet<&'static str> {
 ///   and capitalizing the following word if the filler started a sentence
 /// - Collapses spaces before punctuation and duplicate spaces
 pub fn clean_dictation_text(input: &str) -> String {
+    clean_dictation_text_with_options(input, false, false, true)
+}
+
+pub fn clean_dictation_text_with_options(
+    input: &str,
+    preserve_latin: bool,
+    apply_it_replacements: bool,
+    remove_fillers: bool,
+) -> String {
     let re_latin = RE_LATIN.get_or_init(|| Regex::new(r"[a-zA-Z]+").unwrap());
     let re_noise_y = RE_NOISE_Y
         .get_or_init(|| Regex::new(r"(^| )[ыЫ]([а-яёА-ЯЁ])").unwrap());
@@ -40,23 +148,29 @@ pub fn clean_dictation_text(input: &str) -> String {
     let re_space_punct = RE_SPACE_PUNCT.get_or_init(|| Regex::new(r"\s+([.,!?…])").unwrap());
     let re_multi_space = RE_MULTI_SPACE.get_or_init(|| Regex::new(r" {2,}").unwrap());
 
-    // 1. Filter Latin tokens
-    let short = en_short();
-    let s1 = re_latin.replace_all(input, |caps: &regex::Captures| {
-        let w = &caps[0];
-        if short.contains(w.to_lowercase().as_str()) {
-            return w.to_string();
-        }
-        let vowels = w
-            .bytes()
-            .filter(|b| matches!(b.to_ascii_lowercase(), b'a' | b'e' | b'i' | b'o' | b'u'))
-            .count();
-        if vowels >= 2 && w.len() >= 3 {
-            w.to_string()
-        } else {
-            String::new()
-        }
-    });
+    // 1. Filter Latin tokens (skip when preserving Latin, e.g. GigaAM v4)
+    let s1 = if preserve_latin {
+        input.to_string()
+    } else {
+        let short = en_short();
+        re_latin
+            .replace_all(input, |caps: &regex::Captures| {
+                let w = &caps[0];
+                if short.contains(w.to_lowercase().as_str()) {
+                    return w.to_string();
+                }
+                let vowels = w
+                    .bytes()
+                    .filter(|b| matches!(b.to_ascii_lowercase(), b'a' | b'e' | b'i' | b'o' | b'u'))
+                    .count();
+                if vowels >= 2 && w.len() >= 3 {
+                    w.to_string()
+                } else {
+                    String::new()
+                }
+            })
+            .into_owned()
+    };
     let s1 = s1.trim();
 
     // 2. Drop ghost leading "ы" before Russian letter
@@ -65,39 +179,41 @@ pub fn clean_dictation_text(input: &str) -> String {
 
     // 3. Drop hesitation fillers (loop in case two fillers are adjacent)
     let mut s3 = s2.to_string();
-    loop {
-        let mut changed = false;
-        let next = re_hesitation
-            .replace(&s3, |caps: &regex::Captures| {
-                changed = true;
-                let lead = caps.get(1).map(|m| m.as_str()).unwrap_or("");
-                let filler = caps.get(2).map(|m| m.as_str()).unwrap_or("");
-                let trail = caps.get(3).map(|m| m.as_str()).unwrap_or("");
-                let full_end = caps.get(0).unwrap().end();
-                let rest = &s3[full_end..];
-                if rest.trim().is_empty() && trail.trim().is_empty() {
-                    let punct: String = filler
-                        .chars()
-                        .filter(|c| matches!(c, '.' | '!' | '?' | '…'))
-                        .collect();
-                    format!("{lead}{punct}{trail}")
-                } else {
-                    let starts_upper = filler
-                        .chars()
-                        .next()
-                        .map(|c| c.is_uppercase())
-                        .unwrap_or(false);
-                    if starts_upper {
-                        format!("{lead}\x00{trail}")
+    if remove_fillers {
+        loop {
+            let mut changed = false;
+            let next = re_hesitation
+                .replace(&s3, |caps: &regex::Captures| {
+                    changed = true;
+                    let lead = caps.get(1).map(|m| m.as_str()).unwrap_or("");
+                    let filler = caps.get(2).map(|m| m.as_str()).unwrap_or("");
+                    let trail = caps.get(3).map(|m| m.as_str()).unwrap_or("");
+                    let full_end = caps.get(0).unwrap().end();
+                    let rest = &s3[full_end..];
+                    if rest.trim().is_empty() && trail.trim().is_empty() {
+                        let punct: String = filler
+                            .chars()
+                            .filter(|c| matches!(c, '.' | '!' | '?' | '…'))
+                            .collect();
+                        format!("{lead}{punct}{trail}")
                     } else {
-                        format!("{lead}{trail}")
+                        let starts_upper = filler
+                            .chars()
+                            .next()
+                            .map(|c| c.is_uppercase())
+                            .unwrap_or(false);
+                        if starts_upper {
+                            format!("{lead}\x00{trail}")
+                        } else {
+                            format!("{lead}{trail}")
+                        }
                     }
-                }
-            })
-            .into_owned();
-        s3 = next;
-        if !changed {
-            break;
+                })
+                .into_owned();
+            s3 = next;
+            if !changed {
+                break;
+            }
         }
     }
 
@@ -107,6 +223,21 @@ pub fn clean_dictation_text(input: &str) -> String {
             .map(|m| m.as_str().to_uppercase())
             .unwrap_or_default()
     });
+    let s4 = s4.into_owned();
+
+    // Remove consecutive duplicate words when requested
+    let s4 = if remove_fillers {
+        remove_duplicate_words(&s4)
+    } else {
+        s4
+    };
+
+    // IT term replacements
+    let s4 = if apply_it_replacements {
+        self::apply_it_replacements(&s4)
+    } else {
+        s4
+    };
 
     // 5. Collapse spaces before punctuation and duplicate spaces
     let s5 = re_space_punct.replace_all(&s4, "$1");
@@ -135,5 +266,33 @@ mod tests {
         assert_eq!(clean_dictation_text("Привет, ммм, как дела?"), "Привет, как дела?");
         assert_eq!(clean_dictation_text("А это хорошо"), "А это хорошо");
         assert_eq!(clean_dictation_text("Привет э-э."), "Привет.");
+    }
+
+    #[test]
+    fn preserve_latin_keeps_english_terms() {
+        assert_eq!(
+            clean_dictation_text_with_options("Git API SQL v4", true, false, true),
+            "Git API SQL v4"
+        );
+    }
+
+    #[test]
+    fn applies_it_replacements() {
+        assert_eq!(
+            clean_dictation_text_with_options("гитхаб пул реквест", false, true, true),
+            "GitHub pull request"
+        );
+    }
+
+    #[test]
+    fn removes_consecutive_duplicates_when_enabled() {
+        assert_eq!(
+            clean_dictation_text_with_options("я я пошёл", false, false, true),
+            "я пошёл"
+        );
+        assert_eq!(
+            clean_dictation_text_with_options("я я пошёл", false, false, false),
+            "я я пошёл"
+        );
     }
 }

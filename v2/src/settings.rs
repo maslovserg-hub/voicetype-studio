@@ -17,6 +17,19 @@ impl Default for DictationMode {
     }
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum AsrModel {
+    V3,
+    V4,
+}
+
+impl Default for AsrModel {
+    fn default() -> Self {
+        Self::V3
+    }
+}
+
 fn default_provider() -> String {
     "perplexity".to_string()
 }
@@ -27,6 +40,10 @@ fn default_favorites() -> Vec<String> {
 
 fn default_typing_delay_ms() -> u64 {
     14
+}
+
+fn default_true() -> bool {
+    true
 }
 
 /// 1-to-1 compatible with v1 `core/settings.py` (`settings.json`),
@@ -52,6 +69,12 @@ pub struct Settings {
     pub dictation_mode: DictationMode,
     #[serde(default = "default_typing_delay_ms")]
     pub typing_delay_ms: u64,
+    #[serde(default)]
+    pub asr_model: AsrModel,
+    #[serde(default = "default_true")]
+    pub it_replacements: bool,
+    #[serde(default = "default_true")]
+    pub remove_fillers: bool,
 }
 
 impl Default for Settings {
@@ -66,6 +89,9 @@ impl Default for Settings {
             deepseek_api_key: String::new(),
             dictation_mode: DictationMode::default(),
             typing_delay_ms: default_typing_delay_ms(),
+            asr_model: AsrModel::default(),
+            it_replacements: true,
+            remove_fillers: true,
         }
     }
 }
@@ -118,5 +144,8 @@ mod tests {
         assert_eq!(parsed.api_keys.get("openai").map(String::as_str), Some("sk-test"));
         assert_eq!(parsed.dictation_mode, DictationMode::Smooth);
         assert_eq!(parsed.typing_delay_ms, 14);
+        assert_eq!(parsed.asr_model, AsrModel::V3);
+        assert!(parsed.it_replacements);
+        assert!(parsed.remove_fillers);
     }
 }

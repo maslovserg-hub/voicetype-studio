@@ -456,6 +456,21 @@
             <input id="s-delay" type="number" min="4" max="80" value="14" />
           </div>
         </div>
+        <div class="field">
+          <label for="s-asr-model">Модель распознавания</label>
+          <select id="s-asr-model">
+            <option value="v3">GigaAM v3 (RU, CTC)</option>
+            <option value="v4">GigaAM v4 (RU + EN, Transducer — нужен перезапуск)</option>
+          </select>
+        </div>
+        <label style="display:flex;align-items:center;gap:8px;font-size:13px;cursor:pointer;">
+          <input id="s-it-replacements" type="checkbox" />
+          IT-замены (гитхаб → GitHub, пул реквест → pull request)
+        </label>
+        <label style="display:flex;align-items:center;gap:8px;font-size:13px;cursor:pointer;">
+          <input id="s-remove-fillers" type="checkbox" />
+          Удалять слова-паразиты и повторы
+        </label>
       </div>
 
       <div class="card">
@@ -788,6 +803,9 @@
         loadedSettings = await invoke("get_settings");
         document.getElementById("s-mode").value = loadedSettings.dictation_mode || "smooth";
         document.getElementById("s-delay").value = loadedSettings.typing_delay_ms ?? 14;
+        document.getElementById("s-asr-model").value = loadedSettings.asr_model || "v3";
+        document.getElementById("s-it-replacements").checked = loadedSettings.it_replacements !== false;
+        document.getElementById("s-remove-fillers").checked = loadedSettings.remove_fillers !== false;
         const provider = loadedSettings.default_provider || "deepseek";
         document.getElementById("s-provider").value = ["deepseek", "perplexity", "openai"].includes(provider)
           ? provider
@@ -810,12 +828,18 @@
         speechkit_api_key: document.getElementById("s-speechkit").value.trim(),
         deepgram_api_key: document.getElementById("s-deepgram").value.trim(),
         deepseek_api_key: document.getElementById("s-deepseek").value.trim(),
+        asr_model: document.getElementById("s-asr-model").value || "v3",
+        it_replacements: document.getElementById("s-it-replacements").checked,
+        remove_fillers: document.getElementById("s-remove-fillers").checked,
       });
       const st = document.getElementById("s-status");
       try {
         await invoke("save_settings", { newSettings: s });
+        const modelChanged = s.asr_model !== (loadedSettings?.asr_model || "v3");
         loadedSettings = s;
-        st.textContent = "Настройки сохранены и применены!";
+        st.textContent = modelChanged
+          ? "Настройки сохранены! Перезапустите приложение для смены модели."
+          : "Настройки сохранены и применены!";
         st.className = "status-line ok";
       } catch (e) {
         st.textContent = "Ошибка сохранения: " + e;
