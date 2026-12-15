@@ -18,11 +18,112 @@ pub fn summarize_text(settings: &Settings, transcript: &str) -> Result<String, S
 }
 
 pub fn translate_text(settings: &Settings, transcript: &str) -> Result<String, String> {
+    if settings.deepseek_api_key.trim().is_empty() {
+        return translate_google(transcript, "русский");
+    }
     run_llm_prompt(
         settings,
         transcript,
         "Переведи следующий текст на естественный русский язык, сохраняя структуру и абзацы. Выведи только перевод, без вступлений и пояснений.",
     )
+}
+
+fn map_google_lang(lang: &str) -> &'static str {
+    match lang {
+        "русский" => "ru",
+        "английский" => "en",
+        "немецкий" => "de",
+        "испанский" => "es",
+        "французский" => "fr",
+        "китайский" => "zh-CN",
+        _ => "ru",
+    }
+}
+
+fn parse_google_translate_json(raw: &str) -> Result<String, String> {
+    let val: serde_json::Value =
+        serde_json::from_str(raw).map_err(|e| format!("Некорректный ответ Google Translate: {e}"))?;
+    let segs = val
+        .get(0)
+        .and_then(|v| v.as_array())
+        .ok_or_else(|| "Пустой ответ Google Translate".to_string())?;
+    let mut out = String::new();
+    for seg in segs {
+        if let Some(s) = seg.get(0).and_then(|s| s.as_str()) {
+            out.push_str(s);
+        }
+    }
+    Ok(out)
+}
+
+fn split_text_chunks(text: &str, max_chars: usize) -> Vec<String> {
+    let mut chunks = Vec::new();
+    let mut rest = text;
+    while !rest.is_empty() {
+        if rest.chars().count() <= max_chars {
+            chunks.push(rest.to_string());
+            break;
+        }
+        let cut = rest
+            .char_indices()
+            .nth(max_chars)
+            .map(|(idx, _)| idx)
+            .unwrap_or(rest.len());
+        let prefix = &rest[..cut];
+        // Prefer a paragraph or line boundary inside the prefix.
+        let split_at = if let Some(pos) = prefix.rfind("\n\n") {
+            pos + 2
+        } else if let Some(pos) = prefix.rfind('\n') {
+            pos + 1
+        } else {
+            cut
+        };
+        chunks.push(rest[..split_at].to_string());
+        rest = &rest[split_at..];
+    }
+    chunks
+}
+
+pub fn translate_google(text: &str, target_lang: &str) -> Result<String, String> {
+    let tl = map_google_lang(target_lang);
+    let sys_root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".to_string());
+    let curl = PathBuf::from(&sys_root).join(r"System32\curl.exe");
+    let mut translated = Vec::new();
+    for chunk in split_text_chunks(text, 3000) {
+        if chunk.trim().is_empty() {
+            continue;
+        }
+        let output = Command::new(&curl)
+            .args([
+                "-sS",
+                "--max-time",
+                "15",
+                "-G",
+                "https://translate.googleapis.com/translate_a/single",
+                "--data-urlencode",
+                "client=gtx",
+                "--data-urlencode",
+                "sl=auto",
+                "--data-urlencode",
+                &format!("tl={tl}"),
+                "--data-urlencode",
+                "dt=t",
+                "--data-urlencode",
+                &format!("q={chunk}"),
+            ])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .creation_flags(CREATE_NO_WINDOW)
+            .output()
+            .map_err(|e| format!("Failed to spawn curl.exe: {e}"))?;
+        if !output.status.success() {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            return Err(format!("Ошибка запроса к Google Translate: {stderr}"));
+        }
+        let raw = String::from_utf8_lossy(&output.stdout);
+        translated.push(parse_google_translate_json(&raw)?);
+    }
+    Ok(translated.join(""))
 }
 
 fn run_llm_prompt(settings: &Settings, transcript: &str, system_prompt: &str) -> Result<String, String> {
@@ -158,4 +259,28 @@ fn resolve_provider(
         ));
     }
     Ok((ep, model, key))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn maps_google_language_codes() {
+        assert_eq!(map_google_lang("русский"), "ru");
+        assert_eq!(map_google_lang("английский"), "en");
+        assert_eq!(map_google_lang("немецкий"), "de");
+        assert_eq!(map_google_lang("испанский"), "es");
+        assert_eq!(map_google_lang("французский"), "fr");
+        assert_eq!(map_google_lang("китайский"), "zh-CN");
+        assert_eq!(map_google_lang("unknown"), "ru");
+    }
+
+    #[test]
+    fn parses_google_translate_json() {
+        let raw = r#"[[["Привет, ","Hello, ",null,null,10],["мир!","world!",null,null,10]],null,"en"]"#;
+        assert_eq!(parse_google_translate_json(raw).unwrap(), "Привет, мир!");
+        assert!(parse_google_translate_json("not json").is_err());
+        assert!(parse_google_translate_json("{}").is_err());
+    }
 }

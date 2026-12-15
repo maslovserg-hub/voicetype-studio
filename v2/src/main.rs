@@ -50,6 +50,8 @@ struct AppState {
     settings: Arc<RwLock<settings::Settings>>,
     cancel_tr: Arc<std::sync::atomic::AtomicBool>,
     live_subs: Arc<live_subtitles::LiveSubtitlesController>,
+    active_asr_model: settings::AsrModel,
+    hotkey_vk: Arc<std::sync::atomic::AtomicI32>,
 }
 
 #[derive(Serialize)]
@@ -320,15 +322,19 @@ fn start_live_subtitles(
     app: tauri::AppHandle,
     state: State<'_, AppState>,
     mode: String,
+    partner_asr: Option<String>,
 ) -> Result<(), String> {
     let asr = state.asr.clone();
     let s = state.settings.read().unwrap().clone();
     let app_sub = app.clone();
     let app_lvl = app.clone();
+    let use_local = partner_asr.as_deref().unwrap_or("local") == "local";
     state.live_subs.start(
         mode,
         asr,
         s,
+        use_local,
+        state.active_asr_model.clone(),
         move |ev| {
             let _ = app_sub.emit("live-subtitle", ev);
         },
@@ -373,6 +379,10 @@ fn save_settings(
     new_settings: settings::Settings,
 ) -> Result<(), String> {
     settings::save(&new_settings, &state.cfg.settings_path())?;
+    state.hotkey_vk.store(
+        hotkey::hotkey_vk(&new_settings.dictation_hotkey),
+        std::sync::atomic::Ordering::Relaxed,
+    );
     *state.settings.write().unwrap() = new_settings;
     Ok(())
 }
@@ -402,6 +412,7 @@ fn start_dictation_engine(
     asr_engine: Arc<asr::AsrEngine>,
     shared_settings: Arc<RwLock<settings::Settings>>,
     active_asr_model: settings::AsrModel,
+    active_vk: Arc<std::sync::atomic::AtomicI32>,
 ) {
     let target_hwnd = Arc::new(AtomicIsize::new(0));
     let last_dictation: Arc<Mutex<Option<(isize, Instant, bool)>>> = Arc::new(Mutex::new(None));
@@ -422,6 +433,7 @@ fn start_dictation_engine(
         if trimmed.len() < (audio::SAMPLE_RATE as f32 * 0.3) as usize {
             return;
         }
+        let trimmed_len = trimmed.len();
         let norm = audio::normalize(trimmed);
         let mut sess = session_for_flush.lock().unwrap();
         sess.ensure_utterance(utt_id);
@@ -448,6 +460,13 @@ fn start_dictation_engine(
             it_replacements,
             remove_fillers,
         );
+
+        if active_asr_model_for_flush == settings::AsrModel::V4
+            && trimmed_len < (audio::SAMPLE_RATE as f32 * 1.2) as usize
+            && text_clean::is_ghost_hallucination(&cleaned)
+        {
+            return;
+        }
 
         let to_type = if mode == settings::DictationMode::Streaming {
             sess.agreement.finalize(&cleaned)
@@ -572,7 +591,7 @@ fn start_dictation_engine(
     let st_hk = audio_state.clone();
     let ov_hk = overlay.clone();
     let hwnd_hk = target_hwnd.clone();
-    hotkey::spawn_hotkey_listener(Arc::new(move |ev| match ev {
+    hotkey::spawn_hotkey_listener(active_vk, Arc::new(move |ev| match ev {
         hotkey::HotkeyEvent::RightCtrlPressed => {
             if !st_hk.recording.load(Ordering::SeqCst) {
                 hwnd_hk.store(win_input::get_foreground_hwnd(), Ordering::SeqCst);
@@ -646,10 +665,18 @@ fn main() {
     };
 
     let active_asr_model = initial_settings.asr_model.clone();
+    let active_vk = Arc::new(std::sync::atomic::AtomicI32::new(hotkey::hotkey_vk(
+        &initial_settings.dictation_hotkey,
+    )));
     let loaded_settings = Arc::new(RwLock::new(initial_settings));
 
     // Start background dictation engine (Right Ctrl + overlay + mic watchdog)
-    start_dictation_engine(asr_engine.clone(), loaded_settings.clone(), active_asr_model);
+    start_dictation_engine(
+        asr_engine.clone(),
+        loaded_settings.clone(),
+        active_asr_model.clone(),
+        active_vk.clone(),
+    );
 
     let app_state = AppState {
         cfg,
@@ -657,6 +684,8 @@ fn main() {
         settings: loaded_settings,
         cancel_tr: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         live_subs: Arc::new(live_subtitles::LiveSubtitlesController::new()),
+        active_asr_model,
+        hotkey_vk: active_vk,
     };
 
     tauri::Builder::default()

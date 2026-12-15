@@ -126,8 +126,17 @@ fn remove_duplicate_words(input: &str) -> String {
 /// - Drops hesitation fillers ("э-э-э", "эм", "мм", "а-а") preserving trailing punctuation
 ///   and capitalizing the following word if the filler started a sentence
 /// - Collapses spaces before punctuation and duplicate spaces
+#[cfg(test)]
 pub fn clean_dictation_text(input: &str) -> String {
     clean_dictation_text_with_options(input, false, false, true)
+}
+
+pub fn is_ghost_hallucination(text: &str) -> bool {
+    let normalized = text
+        .trim()
+        .trim_end_matches(['.', '!', '?', ',', '…'])
+        .to_lowercase();
+    matches!(normalized.as_str(), "okay" | "ok")
 }
 
 pub fn clean_dictation_text_with_options(
@@ -248,6 +257,15 @@ pub fn clean_dictation_text_with_options(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn detects_ghost_okay_hallucination() {
+        assert!(is_ghost_hallucination("Okay."));
+        assert!(is_ghost_hallucination("ok!"));
+        assert!(is_ghost_hallucination("  OK  "));
+        assert!(!is_ghost_hallucination("Okay, let's go."));
+        assert!(!is_ghost_hallucination("Привет"));
+    }
 
     #[test]
     fn drops_garbage_latin_keeps_valid() {

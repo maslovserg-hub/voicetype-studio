@@ -26,7 +26,7 @@ pub enum AsrModel {
 
 impl Default for AsrModel {
     fn default() -> Self {
-        Self::V3
+        Self::V4
     }
 }
 
@@ -40,6 +40,10 @@ fn default_favorites() -> Vec<String> {
 
 fn default_typing_delay_ms() -> u64 {
     14
+}
+
+fn default_hotkey() -> String {
+    "rctrl".to_string()
 }
 
 fn default_true() -> bool {
@@ -75,6 +79,8 @@ pub struct Settings {
     pub it_replacements: bool,
     #[serde(default = "default_true")]
     pub remove_fillers: bool,
+    #[serde(default = "default_hotkey")]
+    pub dictation_hotkey: String,
 }
 
 impl Default for Settings {
@@ -92,6 +98,7 @@ impl Default for Settings {
             asr_model: AsrModel::default(),
             it_replacements: true,
             remove_fillers: true,
+            dictation_hotkey: default_hotkey(),
         }
     }
 }
@@ -144,8 +151,9 @@ mod tests {
         assert_eq!(parsed.api_keys.get("openai").map(String::as_str), Some("sk-test"));
         assert_eq!(parsed.dictation_mode, DictationMode::Smooth);
         assert_eq!(parsed.typing_delay_ms, 14);
-        assert_eq!(parsed.asr_model, AsrModel::V3);
+        assert_eq!(parsed.asr_model, AsrModel::V4);
         assert!(parsed.it_replacements);
         assert!(parsed.remove_fillers);
+        assert_eq!(parsed.dictation_hotkey, "rctrl");
     }
 }

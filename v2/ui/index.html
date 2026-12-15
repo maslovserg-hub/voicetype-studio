@@ -364,7 +364,6 @@
         </div>
         <div style="display:flex;gap:8px;align-items:center;">
           <button id="btn-translate" class="btn btn-sec">Перевести</button>
-          <button id="btn-summary" class="btn btn-sec">Саммари</button>
           <button id="btn-save-file" class="btn btn-sec">Сохранить</button>
           <button id="btn-copy" class="btn btn-sec">Копировать</button>
         </div>
@@ -423,7 +422,7 @@
           <li>Транскрибация аудио и видео из файлов и по ссылкам</li>
           <li>Живые субтитры и двусторонний перевод созвонов</li>
           <li>Скачивание видео и аудио по ссылке</li>
-          <li>Перевод, краткие итоги (саммари) и обработка текста</li>
+          <li>Живые субтитры во время созвонов</li>
         </ul>
         <div style="font-size:13px;color:var(--muted);margin-top:4px;">Автор: Сергей Маслов</div>
       </div>
@@ -455,6 +454,18 @@
             <label for="s-delay">Скорость вывода (мс)</label>
             <input id="s-delay" type="number" min="4" max="80" value="14" />
           </div>
+        </div>
+        <div class="field">
+          <label for="s-hotkey">Горячая клавиша диктовки</label>
+          <select id="s-hotkey">
+            <option value="rctrl">Правый Ctrl (по умолчанию)</option>
+            <option value="ralt">Правый Alt</option>
+            <option value="f9">F9</option>
+            <option value="f8">F8</option>
+            <option value="f10">F10</option>
+            <option value="insert">Insert</option>
+            <option value="capslock">CapsLock</option>
+          </select>
         </div>
         <div class="field">
           <label for="s-asr-model">Модель распознавания</label>
@@ -494,26 +505,13 @@
           <div class="field">
             <label for="s-deepgram">Ключ Deepgram</label>
             <input id="s-deepgram" type="password" />
-            <span class="hint">Распознавание речи собеседника во время созвона</span>
+            <span class="hint">Опционально: для редких языков в Живых субтитрах (RU/EN работают локально)</span>
           </div>
           <div class="field">
-            <label for="s-deepseek">Ключ DeepSeek</label>
+            <label for="s-deepseek">Ключ DeepSeek (перевод)</label>
             <input id="s-deepseek" type="password" />
-            <span class="hint">Перевод реплик в субтитрах, а также перевод и саммари в Транскрипторе</span>
+            <span class="hint">Опционально: единый ключ для перевода в Живых субтитрах и в Транскрипторе</span>
           </div>
-        </div>
-      </div>
-
-      <div class="card">
-        <h3>Саммари и перевод в Транскрипторе</h3>
-        <div class="field">
-          <label for="s-provider">Сервис по умолчанию</label>
-          <select id="s-provider">
-            <option value="deepseek">DeepSeek (перевод и саммари)</option>
-            <option value="perplexity">Perplexity</option>
-            <option value="openai">OpenAI</option>
-          </select>
-          <span class="hint">Если выбран DeepSeek, используется ключ из блока выше</span>
         </div>
       </div>
 
@@ -676,6 +674,23 @@
       }
     });
 
+    document.getElementById("btn-translate").addEventListener("click", async () => {
+      const text = (currentFormatted.plain || document.getElementById("tr-output").value || "").trim();
+      if (!text) return;
+      const btn = document.getElementById("btn-translate");
+      btn.disabled = true;
+      setTrStatus("Перевод…");
+      try {
+        const translated = await invoke("translate_transcript", { text });
+        document.getElementById("tr-output").value = translated;
+        setTrStatus("Перевод готов", "ok");
+      } catch (err) {
+        setTrStatus("Ошибка перевода: " + err, "err");
+      } finally {
+        btn.disabled = false;
+      }
+    });
+
     document.getElementById("btn-save-file").addEventListener("click", async () => {
       const text = document.getElementById("tr-output").value;
       if (!text) return;
@@ -690,40 +705,6 @@
         setTrStatus("Файл сохранён", "ok");
       } catch (err) {
         setTrStatus("Ошибка сохранения: " + err, "err");
-      }
-    });
-
-    document.getElementById("btn-translate").addEventListener("click", async () => {
-      const text = (currentFormatted.plain || document.getElementById("tr-output").value || "").trim();
-      if (!text) return;
-      const btn = document.getElementById("btn-translate");
-      btn.disabled = true;
-      setTrStatus("Перевод текста…");
-      try {
-        const translated = await invoke("translate_transcript", { text });
-        document.getElementById("tr-output").value = translated;
-        setTrStatus("Перевод готов", "ok");
-      } catch (err) {
-        setTrStatus(String(err), "err");
-      } finally {
-        btn.disabled = false;
-      }
-    });
-
-    document.getElementById("btn-summary").addEventListener("click", async () => {
-      const text = (currentFormatted.plain || document.getElementById("tr-output").value || "").trim();
-      if (!text) return;
-      const btn = document.getElementById("btn-summary");
-      btn.disabled = true;
-      setTrStatus("Генерация саммари…");
-      try {
-        const summary = await invoke("summarize_transcript", { text });
-        document.getElementById("tr-output").value = summary;
-        setTrStatus("Саммари готово", "ok");
-      } catch (err) {
-        setTrStatus("Ошибка саммари: " + err, "err");
-      } finally {
-        btn.disabled = false;
       }
     });
 
@@ -802,14 +783,11 @@
       try {
         loadedSettings = await invoke("get_settings");
         document.getElementById("s-mode").value = loadedSettings.dictation_mode || "smooth";
+        document.getElementById("s-hotkey").value = loadedSettings.dictation_hotkey || "rctrl";
         document.getElementById("s-delay").value = loadedSettings.typing_delay_ms ?? 14;
-        document.getElementById("s-asr-model").value = loadedSettings.asr_model || "v3";
+        document.getElementById("s-asr-model").value = loadedSettings.asr_model || "v4";
         document.getElementById("s-it-replacements").checked = loadedSettings.it_replacements !== false;
         document.getElementById("s-remove-fillers").checked = loadedSettings.remove_fillers !== false;
-        const provider = loadedSettings.default_provider || "deepseek";
-        document.getElementById("s-provider").value = ["deepseek", "perplexity", "openai"].includes(provider)
-          ? provider
-          : "deepseek";
         document.getElementById("s-download").value = loadedSettings.download_dir || "";
         document.getElementById("s-speechkit").value = loadedSettings.speechkit_api_key || "";
         document.getElementById("s-deepgram").value = loadedSettings.deepgram_api_key || "";
@@ -822,20 +800,21 @@
     document.getElementById("btn-save-settings").addEventListener("click", async () => {
       const s = Object.assign({}, loadedSettings || {}, {
         dictation_mode: document.getElementById("s-mode").value,
+        dictation_hotkey: document.getElementById("s-hotkey").value || "rctrl",
         typing_delay_ms: Math.max(4, Math.min(80, Number(document.getElementById("s-delay").value) || 14)),
-        default_provider: document.getElementById("s-provider").value || "deepseek",
+        default_provider: "deepseek",
         download_dir: document.getElementById("s-download").value.trim(),
         speechkit_api_key: document.getElementById("s-speechkit").value.trim(),
         deepgram_api_key: document.getElementById("s-deepgram").value.trim(),
         deepseek_api_key: document.getElementById("s-deepseek").value.trim(),
-        asr_model: document.getElementById("s-asr-model").value || "v3",
+        asr_model: document.getElementById("s-asr-model").value || "v4",
         it_replacements: document.getElementById("s-it-replacements").checked,
         remove_fillers: document.getElementById("s-remove-fillers").checked,
       });
       const st = document.getElementById("s-status");
       try {
         await invoke("save_settings", { newSettings: s });
-        const modelChanged = s.asr_model !== (loadedSettings?.asr_model || "v3");
+        const modelChanged = s.asr_model !== (loadedSettings?.asr_model || "v4");
         loadedSettings = s;
         st.textContent = modelChanged
           ? "Настройки сохранены! Перезапустите приложение для смены модели."

@@ -1,6 +1,6 @@
 use crate::asr::AsrEngine;
 use crate::audio::{compute_rms, normalize, trim_trailing_silence, BLOCKSIZE, SAMPLE_RATE, SILENCE_TH};
-use crate::settings::Settings;
+use crate::settings::{AsrModel, Settings};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::SampleFormat;
 use serde::Serialize;
@@ -71,6 +71,8 @@ impl LiveSubtitlesController {
         partner_lang: String,
         asr: Arc<AsrEngine>,
         settings: Settings,
+        use_local_partner: bool,
+        active_asr_model: AsrModel,
         on_subtitle: F,
         on_levels: L,
     ) -> Result<(), String>
@@ -82,12 +84,20 @@ impl LiveSubtitlesController {
             return Ok(());
         }
 
-        if settings.deepgram_api_key.trim().is_empty() {
+        let lang_supported_locally = matches!(partner_lang.as_str(), "английский" | "русский");
+        let run_local_partner =
+            use_local_partner && active_asr_model == AsrModel::V4 && lang_supported_locally;
+        if use_local_partner && !run_local_partner && settings.deepgram_api_key.trim().is_empty() {
             self.running.store(false, Ordering::SeqCst);
-            return Err(
-                "Чтобы работали Живые субтитры, укажите ключ Deepgram в Настройках (значок шестерёнки в главном окне)."
-                    .to_string(),
-            );
+            if active_asr_model != AsrModel::V4 {
+                return Err("Локальное распознавание собеседника требует модель GigaAM v4. Выберите GigaAM v4 в Настройках и перезапустите приложение, либо переключитесь на Deepgram.".to_string());
+            } else {
+                return Err("Локально (GigaAM v4) поддерживаются только русский и английский. Для других языков переключитесь на Deepgram и укажите ключ в Настройках.".to_string());
+            }
+        }
+        if !run_local_partner && settings.deepgram_api_key.trim().is_empty() {
+            self.running.store(false, Ordering::SeqCst);
+            return Err("Чтобы работали Живые субтитры, укажите ключ Deepgram в Настройках (значок шестерёнки в главном окне).".to_string());
         }
 
         let running = self.running.clone();
@@ -122,6 +132,11 @@ impl LiveSubtitlesController {
             let settings = settings.clone();
             let on_sub = on_sub.clone();
             let last_partner_ms = last_partner_ms.clone();
+            let partner_asr = if run_local_partner {
+                Some(asr.clone())
+            } else {
+                None
+            };
             thread::Builder::new()
                 .name("live-subs-partner".into())
                 .spawn(move || {
@@ -132,6 +147,7 @@ impl LiveSubtitlesController {
                         settings,
                         on_sub,
                         last_partner_ms,
+                        partner_asr,
                     ) {
                         log::error!("Partner loopback error: {e}");
                     }
@@ -187,6 +203,7 @@ fn run_partner_loopback(
     settings: Settings,
     on_sub: Arc<dyn Fn(SubtitleEvent) + Send + Sync>,
     last_partner_ms: Arc<AtomicU64>,
+    partner_asr: Option<Arc<AsrEngine>>,
 ) -> Result<(), String> {
     let host = cpal::default_host();
     let device = host
@@ -211,6 +228,7 @@ fn run_partner_loopback(
         let settings = settings.clone();
         let on_sub = on_sub.clone();
         let worker_lock = worker_lock.clone();
+        let partner_asr = partner_asr.clone();
 
         Arc::new(move || {
             let mut b = blocks.lock().unwrap();
@@ -228,6 +246,7 @@ fn run_partner_loopback(
             let settings = settings.clone();
             let on_sub = on_sub.clone();
             let worker_lock = worker_lock.clone();
+            let partner_asr = partner_asr.clone();
 
             thread::spawn(move || {
                 let trimmed = trim_trailing_silence(&audio);
@@ -237,12 +256,19 @@ fn run_partner_loopback(
                 let norm = normalize(trimmed);
                 let _guard = worker_lock.lock().unwrap();
 
-                match transcribe_deepgram(&norm, SAMPLE_RATE, settings.deepgram_api_key.trim()) {
+                let res: Result<String, String> = if let Some(ref local_asr) = partner_asr {
+                    Ok::<String, String>(local_asr.transcribe(&norm, SAMPLE_RATE))
+                } else {
+                    transcribe_deepgram(&norm, SAMPLE_RATE, settings.deepgram_api_key.trim())
+                };
+                match res {
                     Ok(orig) if !orig.is_empty() => {
-                        let tr = if !settings.deepseek_api_key.trim().is_empty() && !has_cyrillic(&orig) {
+                        let tr = if has_cyrillic(&orig) {
+                            None
+                        } else if !settings.deepseek_api_key.trim().is_empty() {
                             translate_deepseek(&orig, "русский", settings.deepseek_api_key.trim()).ok()
                         } else {
-                            None
+                            crate::summarizer::translate_google(&orig, "русский").ok()
                         };
                         let ts = chrono::Local::now().format("%H:%M:%S").to_string();
                         on_sub(SubtitleEvent {
@@ -349,7 +375,7 @@ fn run_me_mic(
                 let tr = if !settings.deepseek_api_key.trim().is_empty() {
                     translate_deepseek(&orig, &partner_lang, settings.deepseek_api_key.trim()).ok()
                 } else {
-                    None
+                    crate::summarizer::translate_google(&orig, &partner_lang).ok()
                 };
                 let ts = chrono::Local::now().format("%H:%M:%S").to_string();
                 on_sub(SubtitleEvent {

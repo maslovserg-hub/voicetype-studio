@@ -303,6 +303,10 @@
         <option value="французский">Французский</option>
         <option value="китайский">Китайский</option>
       </select>
+      <select id="partner-asr" class="sel" title="Распознавание собеседника">
+        <option value="local" selected>Локально (GigaAM v4)</option>
+        <option value="deepgram">Облако (Deepgram)</option>
+      </select>
       <select id="audio-mode" class="sel" title="Защита от эха">
         <option value="speakers">Колонки</option>
         <option value="headphones">Наушники</option>
@@ -466,15 +470,37 @@
         const s = await invoke("get_settings");
         const hasDg = !!((s.deepgram_api_key || "")).trim();
         const hasDs = !!((s.deepseek_api_key || (s.api_keys && s.api_keys.deepseek)) || "").trim();
-        setSrvDot(document.getElementById("dot-dg"), hasDg);
-        setSrvDot(document.getElementById("dot-ds"), hasDs);
-        const missing = !hasDg || !hasDs;
+        const partnerAsr = document.getElementById("partner-asr").value;
+        const lang = document.getElementById("partner-lang").value;
+        const localPartner = partnerAsr === "local" && (lang === "английский" || lang === "русский");
+        const dotDg = document.getElementById("dot-dg");
+        const pillDg = dotDg.parentElement;
+        if (localPartner) {
+          setSrvDot(dotDg, true);
+          pillDg.lastChild.textContent = " Распознавание (Локально)";
+        } else {
+          setSrvDot(dotDg, hasDg);
+          pillDg.lastChild.textContent = " Распознавание (Deepgram)";
+        }
+        const dotDs = document.getElementById("dot-ds");
+        const pillDs = dotDs.parentElement;
+        setSrvDot(dotDs, true);
+        if (hasDs) {
+          pillDs.lastChild.textContent = " Перевод (DeepSeek)";
+        } else {
+          pillDs.lastChild.textContent = " Перевод (Google)";
+        }
+        const needDg = !localPartner;
+        const missing = needDg && !hasDg;
         document.getElementById("opts-warn").style.display = missing ? "inline-block" : "none";
         document.getElementById("btn-opts-settings").style.display = missing ? "inline-block" : "none";
       } catch (e) {
         // leave indicators neutral if settings are unavailable
       }
     }
+
+    document.getElementById("partner-asr").addEventListener("change", checkServiceKeys);
+    document.getElementById("partner-lang").addEventListener("change", checkServiceKeys);
 
     document.getElementById("btn-toggle-opts").addEventListener("click", () => {
       const panel = document.getElementById("opts-panel");
@@ -484,13 +510,14 @@
 
     document.getElementById("btn-start").addEventListener("click", async () => {
       const lang = document.getElementById("partner-lang").value;
+      const partnerAsr = document.getElementById("partner-asr").value;
       const setBtn = document.getElementById("btn-open-settings");
       setBtn.style.display = "none";
       syncOptions();
       hideStatus();
       setDot("connecting", "Подключение…");
       try {
-        await invoke("start_live_subtitles", { mode: lang });
+        await invoke("start_live_subtitles", { mode: lang, partnerAsr });
         document.getElementById("btn-start").style.display = "none";
         document.getElementById("btn-stop").style.display = "inline-block";
         setDot("ok", "в эфире");
