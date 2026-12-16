@@ -31,3 +31,13 @@
 - **Бесплатный перевод MyMemory + fallback Google (`v2/src/summarizer.rs`, `live_subtitles.rs`, `ui/subtitles.html`)**: MyMemory используется основным (работает с VPN и без ключей), Google — запасным; индикатор перевода в Живых субтитрах показывает реальный статус (зелёный `MyMemory`/`Google` или красный `Перевод недоступен` с причиной при наведении).
 - **Фильтр галлюцинаций (`v2/src/text_clean.rs`, `live_subtitles.rs`)**: расширен (`okay`, `ok`, `oh`, `ohh`, `uh`, `um`, `ah`, `hmm`, `mm`) и применён к коротким фрагментам (< 1.2 с) в Живых субтитрах.
 - **Проверка**: `cargo test` (20 passed, 0 failed) + `cargo build --release` (0 warnings).
+
+## Финальные штрихи и релиз v2.0.5 (EXCICON)
+- **Горячая клавиша (`v2/ui/index.html`)**: заменён рекордер на чистый выпадающий список из 10 бесконфликтных вариантов (`Правый Ctrl`, `Правый Alt`, `Ctrl+Пробел`, `Alt+Пробел`, `Ctrl+Shift`, `Alt+Shift`, `F8`, `F9`, `F10`, `Insert`; без `CapsLock`).
+- **Брендинг EXCICON (`v2/ui/index.html`)**: карточка «О программе» обновлена под GigaAM v4 (RU + EN), убран дубль про субтитры, добавлен фирменный логотип `EXCICON` по бренд-буку `excicon.ru/brand/` (`font-weight: 700`, золотая `I` `#EAA93B`) и подпись «Специальный выпуск для Клуба и Школы EXCICON».
+- **Ускорение Живых субтитров (`v2/src/live_subtitles.rs`, `ui/subtitles.html`)**: `worker_lock` отпускается сразу после ASR до HTTP-перевода; оригинал выводится мгновенно (0 мс ожидания), перевод дорисовывается под ним по `id`; фильтр фантомных `Ohh.`/`Okay.`/`Hmm.` применяется без ограничения по длительности буфера.
+- **Фильтр паузовых галлюцинаций в диктовке (`v2/src/text_clean.rs`)**: `RE_GHOST_SENTENCE` вырезает фантомные отдельные предложения `Да.` / `Okay.` / `Ok.` / `Ohh.` / `Hmm.` после `.`/`!`/`?`/`…`, не трогая намеренные «Да.» и «Да, конечно».
+- **Архив и релизы на GitHub**:
+  - `dist_release/VoiceTypeStudio_v2.0.5_EXCICON.zip` (внутри `VoiceTypeStudio.exe` + `ИНСТРУКЦИЯ.txt` с честной пометкой про локальную диктовку и онлайн-перевод субтитров).
+  - Релиз `v2.0.5` (`VoiceTypeStudio.exe` + `VoiceTypeStudio_v2.0.5_EXCICON.zip`) опубликован в оба репозитория: `maslovserg-hub/voicetype-studio-releases` и `maslovserg-hub/voicetype-studio`.
+  - Финальная проверка: `cargo test` (**21 passed, 0 failed**), `cargo build --release` (0 warnings).
