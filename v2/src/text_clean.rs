@@ -9,6 +9,7 @@ static RE_HESITATION: OnceLock<Regex> = OnceLock::new();
 static RE_CAP_MARKER: OnceLock<Regex> = OnceLock::new();
 static RE_SPACE_PUNCT: OnceLock<Regex> = OnceLock::new();
 static RE_MULTI_SPACE: OnceLock<Regex> = OnceLock::new();
+static RE_GHOST_SENTENCE: OnceLock<Regex> = OnceLock::new();
 
 fn en_short() -> &'static HashSet<&'static str> {
     EN_SHORT.get_or_init(|| {
@@ -229,6 +230,26 @@ pub fn clean_dictation_text_with_options(
         }
     }
 
+    // 3b. Strip pause-hallucinated standalone backchannels after punctuation.
+    // Matches e.g. "Пуш сразу. Да." -> "Пуш сразу."
+    // and "с косяками? Да. И я..." -> "с косяками? И я..."
+    let s3 = if remove_fillers {
+        let re_ghost = RE_GHOST_SENTENCE.get_or_init(|| {
+            Regex::new(r"(?i)([.!?…])\s+(?:да|окей|ок|okay|ok|ohh?|hmm?)[.…](?:$|(\s+))").unwrap()
+        });
+        let mut cur = s3;
+        loop {
+            let next = re_ghost.replace_all(&cur, "$1$2").into_owned();
+            if next == cur {
+                break;
+            }
+            cur = next;
+        }
+        cur
+    } else {
+        s3
+    };
+
     // 4. Capitalize word after sentence-initial filler
     let s4 = re_cap_marker.replace_all(&s3, |caps: &regex::Captures| {
         caps.get(1)
@@ -307,6 +328,18 @@ mod tests {
             clean_dictation_text_with_options("гитхаб пул реквест", false, true, true),
             "GitHub pull request"
         );
+    }
+
+    #[test]
+    fn strips_pause_hallucinated_da_and_okay() {
+        assert_eq!(clean_dictation_text("Пуш сразу. Да."), "Пуш сразу.");
+        assert_eq!(
+            clean_dictation_text("Потому что за подарок с косяками? Да. И я не щёлкаю."),
+            "Потому что за подарок с косяками? И я не щёлкаю."
+        );
+        assert_eq!(clean_dictation_text("Да."), "Да.");
+        assert_eq!(clean_dictation_text("Да, я согласен."), "Да, я согласен.");
+        assert_eq!(clean_dictation_text("Скажи да и пошли."), "Скажи да и пошли.");
     }
 
     #[test]
