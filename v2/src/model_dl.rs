@@ -3,6 +3,8 @@ use std::io::BufReader;
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::thread;
+use std::time::Duration;
 
 use crate::config::OnnxModelFiles;
 use crate::settings::AsrModel;
@@ -28,41 +30,74 @@ pub fn ensure_model_downloaded(
     let curl = PathBuf::from(&sys_root).join(r"System32\curl.exe");
     let certutil = PathBuf::from(&sys_root).join(r"System32\certutil.exe");
 
-    let (url, archive_name, archive_dir, label, expected_sha256) = match asr_model {
-        AsrModel::V3 => (
-            MODEL_URL,
-            "gigaam-v3-e2e-ctc.tar.bz2",
-            ARCHIVE_DIR,
-            "GigaAM v3_e2e_ctc",
-            MODEL_SHA256_V3,
-        ),
-        AsrModel::V4 => (
-            MODEL_URL_V4,
-            "gigaam-v4-rnnt.tar.bz2",
-            ARCHIVE_DIR_V4,
-            "GigaAM v4 ru-en transducer",
-            MODEL_SHA256_V4,
-        ),
-    };
+    let (url, archive_name, archive_dir, label, expected_sha256, expected_bytes, subtitle) =
+        match asr_model {
+            AsrModel::V3 => (
+                MODEL_URL,
+                "gigaam-v3-e2e-ctc.tar.bz2",
+                ARCHIVE_DIR,
+                "GigaAM v3_e2e_ctc",
+                MODEL_SHA256_V3,
+                148_000_000u64,
+                "GigaAM v3 (RU) · ~140 МБ",
+            ),
+            AsrModel::V4 => (
+                MODEL_URL_V4,
+                "gigaam-v4-rnnt.tar.bz2",
+                ARCHIVE_DIR_V4,
+                "GigaAM v4 ru-en transducer",
+                MODEL_SHA256_V4,
+                175_000_000u64,
+                "GigaAM v4 (RU + EN) · ~167 МБ",
+            ),
+        };
 
     let archive = cache_dir.join(archive_name);
     let partial = cache_dir.join(format!("{archive_name}.part"));
     let _ = fs::remove_file(&archive); // stale archive from an interrupted run: rename won't overwrite on Windows
     log::info!("Downloading {label} ONNX to {:?}...", archive);
 
-    let status = Command::new(&curl)
+    let splash = crate::dl_splash::DownloadSplash::spawn(subtitle);
+    splash.set_progress(2, "Подключение к серверу…");
+
+    let mut child = Command::new(&curl)
         .args(["-L", "-f", "-C", "-", "--retry", "3", "--connect-timeout", "30", "-o"])
         .arg(&partial)
         .arg(url)
         .creation_flags(CREATE_NO_WINDOW)
-        .status()
+        .spawn()
         .map_err(|e| format!("Не удалось запустить curl.exe ({curl:?}): {e}"))?;
+
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) => {
+                let downloaded = fs::metadata(&partial).map(|m| m.len()).unwrap_or(0);
+                let pct =
+                    ((downloaded as f64 / expected_bytes as f64) * 90.0).min(90.0) as u8;
+                let dl_mb = downloaded as f64 / (1024.0 * 1024.0);
+                let tot_mb = expected_bytes as f64 / (1024.0 * 1024.0);
+                splash.set_progress(
+                    pct,
+                    &format!(
+                        "Скачивание модели… {}% ({:.0} / {:.0} МБ)",
+                        ((downloaded as f64 / expected_bytes as f64) * 100.0).min(99.0) as u8,
+                        dl_mb,
+                        tot_mb
+                    ),
+                );
+                thread::sleep(Duration::from_millis(150));
+            }
+            Err(e) => return Err(format!("Ошибка ожидания curl.exe: {e}")),
+        }
+    };
 
     if !status.success() {
         return Err(format!(
             "Не удалось скачать модель (curl: {status}). Проверьте интернет/доступ к github.com."
         ));
     }
+    splash.set_progress(92, "Проверка целостности (SHA-256)…");
     let output = Command::new(&certutil)
         .args(["-hashfile"])
         .arg(&partial)
@@ -91,6 +126,7 @@ pub fn ensure_model_downloaded(
         return Err(format!("Не удалось сохранить архив: {e}"));
     }
 
+    splash.set_progress(96, "Распаковка модели…");
     log::info!("Extracting {:?}...", archive);
     let result = extract_tar_bz2(&archive, cache_dir);
     let _ = fs::remove_file(&archive);
@@ -103,6 +139,7 @@ pub fn ensure_model_downloaded(
             let model = model_dir.join("model.int8.onnx");
             if model.is_file() && tokens.is_file() {
                 log::info!("{label} ONNX ready at {:?}", model_dir);
+                splash.set_progress(100, "Готово! Запуск VoiceType Studio…");
                 Ok(OnnxModelFiles::Ctc { model, tokens })
             } else {
                 Err(format!(
@@ -127,6 +164,7 @@ pub fn ensure_model_downloaded(
                     format!("В архиве нет joiner.onnx или joiner.int8.onnx ({model_dir:?})")
                 })?;
             log::info!("{label} ONNX ready at {:?}", model_dir);
+            splash.set_progress(100, "Готово! Запуск VoiceType Studio…");
             Ok(OnnxModelFiles::Transducer {
                 encoder,
                 decoder,

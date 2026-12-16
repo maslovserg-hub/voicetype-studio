@@ -250,7 +250,8 @@ fn run_partner_loopback(
 
             thread::spawn(move || {
                 let trimmed = trim_trailing_silence(&audio);
-                if trimmed.len() < (SAMPLE_RATE as f32 * 0.4) as usize {
+                let duration_sec = trimmed.len() as f32 / SAMPLE_RATE as f32;
+                if duration_sec < 0.4 {
                     return;
                 }
                 let norm = normalize(trimmed);
@@ -263,6 +264,10 @@ fn run_partner_loopback(
                 };
                 match res {
                     Ok(orig) if !orig.is_empty() => {
+                        if duration_sec < 1.2 && crate::text_clean::is_ghost_hallucination(&orig) {
+                            log::debug!("Live subtitles (partner): dropped ghost {:?}", orig);
+                            return;
+                        }
                         let tr = if has_cyrillic(&orig) {
                             None
                         } else if !settings.deepseek_api_key.trim().is_empty() {
@@ -362,7 +367,8 @@ fn run_me_mic(
 
             thread::spawn(move || {
                 let trimmed = trim_trailing_silence(&audio);
-                if trimmed.len() < (SAMPLE_RATE as f32 * 0.4) as usize {
+                let duration_sec = trimmed.len() as f32 / SAMPLE_RATE as f32;
+                if duration_sec < 0.4 {
                     return;
                 }
                 let norm = normalize(trimmed);
@@ -370,6 +376,10 @@ fn run_me_mic(
 
                 let orig = asr.transcribe(&norm, SAMPLE_RATE);
                 if orig.is_empty() {
+                    return;
+                }
+                if duration_sec < 1.2 && crate::text_clean::is_ghost_hallucination(&orig) {
+                    log::debug!("Live subtitles (me): dropped ghost {:?}", orig);
                     return;
                 }
                 let tr = if !settings.deepseek_api_key.trim().is_empty() {
