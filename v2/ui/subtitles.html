@@ -296,17 +296,7 @@
 
   <div id="opts-panel">
     <div class="opts-row">
-      <select id="partner-lang" class="sel" title="Язык собеседника">
-        <option value="английский">Английский</option>
-        <option value="немецкий">Немецкий</option>
-        <option value="испанский">Испанский</option>
-        <option value="французский">Французский</option>
-        <option value="китайский">Китайский</option>
-      </select>
-      <select id="partner-asr" class="sel" title="Распознавание собеседника">
-        <option value="local" selected>Локально (GigaAM v4)</option>
-        <option value="deepgram">Облако (Deepgram)</option>
-      </select>
+      <span class="badge" style="font-size:12px;opacity:0.85;padding:4px 8px;border:1px solid var(--border);border-radius:6px;">RU ↔ EN</span>
       <select id="audio-mode" class="sel" title="Защита от эха">
         <option value="speakers">Колонки</option>
         <option value="headphones">Наушники</option>
@@ -467,40 +457,20 @@
 
     async function checkServiceKeys() {
       try {
-        const s = await invoke("get_settings");
-        const hasDg = !!((s.deepgram_api_key || "")).trim();
-        const hasDs = !!((s.deepseek_api_key || (s.api_keys && s.api_keys.deepseek)) || "").trim();
-        const partnerAsr = document.getElementById("partner-asr").value;
-        const lang = document.getElementById("partner-lang").value;
-        const localPartner = partnerAsr === "local" && (lang === "английский" || lang === "русский");
         const dotDg = document.getElementById("dot-dg");
         const pillDg = dotDg.parentElement;
-        if (localPartner) {
-          setSrvDot(dotDg, true);
-          pillDg.lastChild.textContent = " Распознавание (Локально)";
-        } else {
-          setSrvDot(dotDg, hasDg);
-          pillDg.lastChild.textContent = " Распознавание (Deepgram)";
-        }
+        setSrvDot(dotDg, true);
+        pillDg.lastChild.textContent = " Распознавание (Локально)";
         const dotDs = document.getElementById("dot-ds");
         const pillDs = dotDs.parentElement;
         setSrvDot(dotDs, true);
-        if (hasDs) {
-          pillDs.lastChild.textContent = " Перевод (DeepSeek)";
-        } else {
-          pillDs.lastChild.textContent = " Перевод (Google)";
-        }
-        const needDg = !localPartner;
-        const missing = needDg && !hasDg;
-        document.getElementById("opts-warn").style.display = missing ? "inline-block" : "none";
-        document.getElementById("btn-opts-settings").style.display = missing ? "inline-block" : "none";
+        pillDs.lastChild.textContent = " Перевод (Авто)";
+        document.getElementById("opts-warn").style.display = "none";
+        document.getElementById("btn-opts-settings").style.display = "none";
       } catch (e) {
         // leave indicators neutral if settings are unavailable
       }
     }
-
-    document.getElementById("partner-asr").addEventListener("change", checkServiceKeys);
-    document.getElementById("partner-lang").addEventListener("change", checkServiceKeys);
 
     document.getElementById("btn-toggle-opts").addEventListener("click", () => {
       const panel = document.getElementById("opts-panel");
@@ -509,15 +479,13 @@
     });
 
     document.getElementById("btn-start").addEventListener("click", async () => {
-      const lang = document.getElementById("partner-lang").value;
-      const partnerAsr = document.getElementById("partner-asr").value;
       const setBtn = document.getElementById("btn-open-settings");
       setBtn.style.display = "none";
       syncOptions();
       hideStatus();
       setDot("connecting", "Подключение…");
       try {
-        await invoke("start_live_subtitles", { mode: lang, partnerAsr });
+        await invoke("start_live_subtitles", { mode: "английский", partnerAsr: "local" });
         document.getElementById("btn-start").style.display = "none";
         document.getElementById("btn-stop").style.display = "inline-block";
         setDot("ok", "в эфире");
@@ -555,13 +523,46 @@
     });
 
     listen("live-subtitle", (e) => {
-      const { speaker, original, translated, timestamp } = e.payload;
+      const { id, speaker, original, translated, timestamp, translate_provider, translate_error } = e.payload;
+      const dotDs = document.getElementById("dot-ds");
+      const pillDs = dotDs.parentElement;
+      if (translate_provider) {
+        dotDs.className = "dot ok";
+        pillDs.lastChild.textContent = ` Перевод (${translate_provider})`;
+        pillDs.title = "";
+      } else if (translate_error) {
+        dotDs.className = "dot err";
+        pillDs.lastChild.textContent = " Перевод недоступен";
+        pillDs.title = translate_error;
+      }
       const who = speaker === "me" ? "Вы" : "Собеседник";
+      const existing = id ? feed.querySelector(`.msg[data-sub-id="${id}"]`) : null;
+      if (existing) {
+        if (translated) {
+          let trans = existing.querySelector(".trans");
+          if (!trans) {
+            trans = document.createElement("div");
+            trans.className = "trans";
+            existing.appendChild(trans);
+          }
+          trans.innerHTML = renderWordsHtml(translated, 0, 28);
+          const line = `[${timestamp}] ${who}: ${original}\n→ ${translated}`;
+          for (let i = dialogLines.length - 1; i >= 0; i--) {
+            if (dialogLines[i].startsWith(`[${timestamp}] ${who}: ${original}`)) {
+              dialogLines[i] = line;
+              break;
+            }
+          }
+        }
+        feed.scrollTop = feed.scrollHeight;
+        return;
+      }
       dialogLines.push(`[${timestamp}] ${who}: ${original}` + (translated ? `\n→ ${translated}` : ""));
 
       const shouldAutoScroll = isNearBottom();
       const div = document.createElement("div");
-      div.className = "entry" + (speaker === "me" ? " me" : "");
+      div.className = "entry msg" + (speaker === "me" ? " me" : "");
+      div.dataset.subId = String(id || "");
       div.innerHTML = `
         <div class="meta">${who} · ${escapeHtml(timestamp)}</div>
         <div class="orig">${renderWordsHtml(original, 0, 38)}</div>

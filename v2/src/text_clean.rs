@@ -136,7 +136,10 @@ pub fn is_ghost_hallucination(text: &str) -> bool {
         .trim()
         .trim_end_matches(['.', '!', '?', ',', '…'])
         .to_lowercase();
-    matches!(normalized.as_str(), "okay" | "ok")
+    matches!(
+        normalized.as_str(),
+        "okay" | "ok" | "oh" | "ohh" | "uh" | "um" | "ah" | "hmm" | "mm"
+    )
 }
 
 pub fn clean_dictation_text_with_options(
@@ -263,6 +266,10 @@ mod tests {
         assert!(is_ghost_hallucination("Okay."));
         assert!(is_ghost_hallucination("ok!"));
         assert!(is_ghost_hallucination("  OK  "));
+        assert!(is_ghost_hallucination("Ohh."));
+        assert!(is_ghost_hallucination("oh"));
+        assert!(is_ghost_hallucination("Hmm."));
+        assert!(is_ghost_hallucination("uh!"));
         assert!(!is_ghost_hallucination("Okay, let's go."));
         assert!(!is_ghost_hallucination("Привет"));
     }

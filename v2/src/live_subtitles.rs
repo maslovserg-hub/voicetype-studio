@@ -19,11 +19,16 @@ const LIVE_SILENCE_BLK: usize = 8; // 0.8 s pause -> flush
 const LIVE_MAX_BLOCKS: usize = 100; // 10 s max per subtitle chunk
 const ECHO_GATE_MS: u64 = 1200; // mute mic for 1.2s after partner speaks
 
+static NEXT_SUB_ID: AtomicU64 = AtomicU64::new(1);
+
 #[derive(Clone, Serialize)]
 pub struct SubtitleEvent {
+    pub id: u64,
     pub speaker: String, // "partner" | "me"
     pub original: String,
     pub translated: Option<String>,
+    pub translate_provider: Option<String>,
+    pub translate_error: Option<String>,
     pub timestamp: String,
 }
 
@@ -255,31 +260,63 @@ fn run_partner_loopback(
                     return;
                 }
                 let norm = normalize(trimmed);
-                let _guard = worker_lock.lock().unwrap();
-
-                let res: Result<String, String> = if let Some(ref local_asr) = partner_asr {
-                    Ok::<String, String>(local_asr.transcribe(&norm, SAMPLE_RATE))
-                } else {
-                    transcribe_deepgram(&norm, SAMPLE_RATE, settings.deepgram_api_key.trim())
+                let res: Result<String, String> = {
+                    let guard = worker_lock.lock().unwrap();
+                    let res = if let Some(ref local_asr) = partner_asr {
+                        Ok::<String, String>(local_asr.transcribe(&norm, SAMPLE_RATE))
+                    } else {
+                        transcribe_deepgram(&norm, SAMPLE_RATE, settings.deepgram_api_key.trim())
+                    };
+                    drop(guard);
+                    res
                 };
                 match res {
                     Ok(orig) if !orig.is_empty() => {
-                        if duration_sec < 1.2 && crate::text_clean::is_ghost_hallucination(&orig) {
+                        if crate::text_clean::is_ghost_hallucination(&orig) {
                             log::debug!("Live subtitles (partner): dropped ghost {:?}", orig);
                             return;
                         }
-                        let tr = if has_cyrillic(&orig) {
-                            None
-                        } else if !settings.deepseek_api_key.trim().is_empty() {
-                            translate_deepseek(&orig, "русский", settings.deepseek_api_key.trim()).ok()
-                        } else {
-                            crate::summarizer::translate_google(&orig, "русский").ok()
-                        };
+                        let id = NEXT_SUB_ID.fetch_add(1, Ordering::Relaxed);
                         let ts = chrono::Local::now().format("%H:%M:%S").to_string();
                         on_sub(SubtitleEvent {
+                            id,
+                            speaker: "partner".to_string(),
+                            original: orig.clone(),
+                            translated: None,
+                            translate_provider: None,
+                            translate_error: None,
+                            timestamp: ts.clone(),
+                        });
+                        if has_cyrillic(&orig) {
+                            return;
+                        }
+                        let (translated, translate_provider, translate_error) =
+                            if !settings.deepseek_api_key.trim().is_empty() {
+                                match translate_deepseek(
+                                    &orig,
+                                    "русский",
+                                    settings.deepseek_api_key.trim(),
+                                ) {
+                                    Ok(t) => {
+                                        (Some(t), Some("DeepSeek".to_string()), None)
+                                    }
+                                    Err(e) => (None, None, Some(e)),
+                                }
+                            } else {
+                                match crate::summarizer::translate_free(&orig, "русский") {
+                                    Ok((t, prov)) => {
+                                        (Some(t), Some(prov.to_string()), None)
+                                    }
+                                    Err(e) => (None, None, Some(e)),
+                                }
+                            };
+                        on_sub(SubtitleEvent {
+                            id,
                             speaker: "partner".to_string(),
                             original: orig,
-                            translated: tr,
+                            translated,
+                            translate_provider,
+                            translate_error,
                             timestamp: ts,
                         });
                     }
@@ -372,26 +409,53 @@ fn run_me_mic(
                     return;
                 }
                 let norm = normalize(trimmed);
-                let _guard = worker_lock.lock().unwrap();
-
-                let orig = asr.transcribe(&norm, SAMPLE_RATE);
+                let orig = {
+                    let guard = worker_lock.lock().unwrap();
+                    let orig = asr.transcribe(&norm, SAMPLE_RATE);
+                    drop(guard);
+                    orig
+                };
                 if orig.is_empty() {
                     return;
                 }
-                if duration_sec < 1.2 && crate::text_clean::is_ghost_hallucination(&orig) {
+                if crate::text_clean::is_ghost_hallucination(&orig) {
                     log::debug!("Live subtitles (me): dropped ghost {:?}", orig);
                     return;
                 }
-                let tr = if !settings.deepseek_api_key.trim().is_empty() {
-                    translate_deepseek(&orig, &partner_lang, settings.deepseek_api_key.trim()).ok()
-                } else {
-                    crate::summarizer::translate_google(&orig, &partner_lang).ok()
-                };
+                let id = NEXT_SUB_ID.fetch_add(1, Ordering::Relaxed);
                 let ts = chrono::Local::now().format("%H:%M:%S").to_string();
                 on_sub(SubtitleEvent {
+                    id,
+                    speaker: "me".to_string(),
+                    original: orig.clone(),
+                    translated: None,
+                    translate_provider: None,
+                    translate_error: None,
+                    timestamp: ts.clone(),
+                });
+                let (translated, translate_provider, translate_error) =
+                    if !settings.deepseek_api_key.trim().is_empty() {
+                        match translate_deepseek(
+                            &orig,
+                            &partner_lang,
+                            settings.deepseek_api_key.trim(),
+                        ) {
+                            Ok(t) => (Some(t), Some("DeepSeek".to_string()), None),
+                            Err(e) => (None, None, Some(e)),
+                        }
+                    } else {
+                        match crate::summarizer::translate_free(&orig, &partner_lang) {
+                            Ok((t, prov)) => (Some(t), Some(prov.to_string()), None),
+                            Err(e) => (None, None, Some(e)),
+                        }
+                    };
+                on_sub(SubtitleEvent {
+                    id,
                     speaker: "me".to_string(),
                     original: orig,
-                    translated: tr,
+                    translated,
+                    translate_provider,
+                    translate_error,
                     timestamp: ts,
                 });
             });

@@ -418,13 +418,18 @@
           <span id="about-version" style="font-size:12.5px;color:var(--muted);">версия 2.0</span>
         </div>
         <ul class="about-list">
-          <li>Диктовка в любое окно по <b>Right Ctrl</b> (локально на GigaAM v3 ONNX)</li>
+          <li>Диктовка в любое окно (RU + EN, локально на GigaAM v4 ONNX)</li>
           <li>Транскрибация аудио и видео из файлов и по ссылкам</li>
-          <li>Живые субтитры и двусторонний перевод созвонов</li>
+          <li>Живые субтитры и двусторонний перевод созвонов (RU ↔ EN, без API-ключей)</li>
           <li>Скачивание видео и аудио по ссылке</li>
-          <li>Живые субтитры во время созвонов</li>
         </ul>
-        <div style="font-size:13px;color:var(--muted);margin-top:4px;">Автор: Сергей Маслов</div>
+        <div style="margin-top:16px;padding-top:14px;border-top:1px solid var(--border);display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;">
+          <div style="display:flex;align-items:center;gap:10px;">
+            <span aria-label="EXCICON" style="font-weight:800;font-size:17px;letter-spacing:0.06em;color:#ffffff;">EXC<span style="color:#EAA93B;">I</span>CON</span>
+            <span style="font-size:12px;color:var(--muted);">Специальный выпуск для Клуба и Школы EXCICON</span>
+          </div>
+          <span style="font-size:12px;color:var(--muted);">Автор: Сергей Маслов</span>
+        </div>
       </div>
 
       <div class="card">
@@ -456,18 +461,18 @@
           </div>
         </div>
         <div class="field">
-          <label>Горячая клавиша диктовки</label>
-          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
-            <button id="s-hotkey-btn" class="btn btn-sec" type="button">Правый Ctrl</button>
-            <button id="s-hotkey-reset" class="btn btn-sec" type="button">Сбросить на Правый Ctrl</button>
-          </div>
-          <span id="s-hotkey-hint" class="hint">Нажмите на кнопку и введите клавишу или комбинацию</span>
-        </div>
-        <div class="field">
-          <label for="s-asr-model">Модель распознавания</label>
-          <select id="s-asr-model">
-            <option value="v3">GigaAM v3 (RU, CTC)</option>
-            <option value="v4">GigaAM v4 (RU + EN, Transducer — нужен перезапуск)</option>
+          <label for="s-hotkey">Горячая клавиша диктовки</label>
+          <select id="s-hotkey">
+            <option value="rctrl">Правый Ctrl (по умолчанию)</option>
+            <option value="ralt">Правый Alt</option>
+            <option value="ctrl+space">Ctrl + Пробел</option>
+            <option value="alt+space">Alt + Пробел</option>
+            <option value="ctrl+shift">Ctrl + Shift</option>
+            <option value="alt+shift">Alt + Shift</option>
+            <option value="f8">F8</option>
+            <option value="f9">F9</option>
+            <option value="f10">F10</option>
+            <option value="insert">Insert</option>
           </select>
         </div>
         <label style="display:flex;align-items:center;gap:8px;font-size:13px;cursor:pointer;">
@@ -484,22 +489,9 @@
         <h3>Транскриптор и загрузки</h3>
         <div class="field">
           <label for="s-download">Папка для скачанных файлов</label>
-          <input id="s-download" type="text" placeholder="По умолчанию — Загрузки" />
-        </div>
-      </div>
-
-      <div class="card">
-        <h3>Живые субтитры и перевод</h3>
-        <div class="row">
-          <div class="field">
-            <label for="s-deepgram">Ключ Deepgram</label>
-            <input id="s-deepgram" type="password" />
-            <span class="hint">Опционально: для редких языков в Живых субтитрах (RU/EN работают локально)</span>
-          </div>
-          <div class="field">
-            <label for="s-deepseek">Ключ DeepSeek (перевод)</label>
-            <input id="s-deepseek" type="password" />
-            <span class="hint">Опционально: единый ключ для перевода в Живых субтитрах и в Транскрипторе</span>
+          <div style="display:flex;gap:8px;align-items:center;">
+            <input id="s-download" type="text" placeholder="По умолчанию — Загрузки" style="flex:1;" />
+            <button id="btn-browse-download" class="btn btn-sec" type="button">Обзор…</button>
           </div>
         </div>
       </div>
@@ -768,162 +760,22 @@
 
     document.getElementById("btn-refresh-history").addEventListener("click", loadHistory);
 
-    const hotkeyLabels = {
-      rctrl: "Правый Ctrl", lctrl: "Левый Ctrl", ctrl: "Ctrl",
-      ralt: "Правый Alt", lalt: "Левый Alt", alt: "Alt",
-      rshift: "Правый Shift", lshift: "Левый Shift", shift: "Shift",
-      lwin: "Win", win: "Win", meta: "Win", rwin: "Правый Win",
-      insert: "Insert", "delete": "Delete", home: "Home", end: "End",
-      pageup: "PageUp", pagedown: "PageDown", capslock: "CapsLock",
-      scrolllock: "ScrollLock", pause: "Pause", tab: "Tab", space: "Space",
-      backquote: "`",
-    };
-    function formatHotkey(spec) {
-      if (!spec) return "Правый Ctrl";
-      return spec.split("+").map(p => {
-        const t = p.trim().toLowerCase();
-        if (hotkeyLabels[t]) return hotkeyLabels[t];
-        if (/^f([1-9]|1[0-2])$/.test(t)) return t.toUpperCase();
-        if (/^[a-z0-9]$/.test(t)) return t.toUpperCase();
-        return t || "?";
-      }).join(" + ");
-    }
-
-    const HOTKEY_HINT_DEFAULT = "Нажмите на кнопку и введите клавишу или комбинацию";
-    const HOTKEY_HINT_RECORDING = "Нажмите клавишу или комбинацию… (Esc — отмена)";
-    const HOTKEY_HINT_REJECT = "Одиночные буквы, цифры и пробел нельзя — добавьте Ctrl/Alt/Shift или выберите F1–F12 / Правый Ctrl";
-    const hotkeyBtn = document.getElementById("s-hotkey-btn");
-    const hotkeyHint = document.getElementById("s-hotkey-hint");
-    const hotkeyModCodes = {
-      ControlRight: "rctrl", ControlLeft: "lctrl",
-      AltRight: "ralt", AltLeft: "lalt",
-      ShiftRight: "rshift", ShiftLeft: "lshift",
-    };
-    const hotkeyKeyCodes = {};
-    for (let i = 0; i < 26; i++) hotkeyKeyCodes["Key" + String.fromCharCode(65 + i)] = String.fromCharCode(97 + i);
-    for (let i = 0; i < 10; i++) hotkeyKeyCodes["Digit" + i] = String(i);
-    for (let i = 1; i <= 12; i++) hotkeyKeyCodes["F" + i] = "f" + i;
-    Object.assign(hotkeyKeyCodes, {
-      Space: "space", Insert: "insert", Delete: "delete", Home: "home", End: "end",
-      PageUp: "pageup", PageDown: "pagedown", CapsLock: "capslock",
-      ScrollLock: "scrolllock", Pause: "pause", Backquote: "backquote", Tab: "tab",
-    });
-    const hotkeyRec = {
-      spec: "rctrl",
-      prevSpec: "rctrl",
-      recording: false,
-      pendingMod: null,
-      pressedMods: new Set(),
-    };
-
-    function updateHotkeyButton(spec) {
-      hotkeyBtn.textContent = formatHotkey(spec);
-    }
-
-    function stopHotkeyRecording(restorePrev) {
-      if (!hotkeyRec.recording) return;
-      hotkeyRec.recording = false;
-      hotkeyRec.pendingMod = null;
-      hotkeyRec.pressedMods.clear();
-      window.removeEventListener("keydown", onHotkeyKeyDown, true);
-      window.removeEventListener("keyup", onHotkeyKeyUp, true);
-      if (restorePrev) hotkeyRec.spec = hotkeyRec.prevSpec;
-      updateHotkeyButton(hotkeyRec.spec);
-      hotkeyHint.textContent = HOTKEY_HINT_DEFAULT;
-    }
-
-    function saveHotkey(spec) {
-      hotkeyRec.spec = spec;
-      stopHotkeyRecording(false);
-    }
-
-    function onHotkeyKeyDown(e) {
-      e.preventDefault();
-      e.stopPropagation();
-      if (e.repeat) return;
-      if (e.key === "Escape" || e.code === "Escape") {
-        stopHotkeyRecording(true);
-        return;
-      }
-      const modToken = hotkeyModCodes[e.code];
-      if (modToken) {
-        const wasEmpty = hotkeyRec.pressedMods.size === 0;
-        hotkeyRec.pressedMods.add(modToken);
-        hotkeyRec.pendingMod = wasEmpty ? modToken : null;
-        return;
-      }
-      const keyToken = hotkeyKeyCodes[e.code];
-      if (!keyToken) {
-        hotkeyHint.textContent = "Эта клавиша не поддерживается — используйте буквы, цифры, F1–F12 или модификаторы";
-        return;
-      }
-      const mods = [];
-      if (e.ctrlKey) mods.push("ctrl");
-      if (e.altKey) mods.push("alt");
-      if (e.shiftKey) mods.push("shift");
-      if (e.metaKey) mods.push("win");
-      const needsModifier = /^[a-z0-9]$/.test(keyToken) || keyToken === "space" || keyToken === "tab" || keyToken === "backquote";
-      if (mods.length === 0 && needsModifier) {
-        hotkeyHint.textContent = HOTKEY_HINT_REJECT;
-        hotkeyRec.pendingMod = null;
-        return;
-      }
-      saveHotkey([...mods, keyToken].join("+"));
-    }
-
-    function onHotkeyKeyUp(e) {
-      e.preventDefault();
-      e.stopPropagation();
-      const modToken = hotkeyModCodes[e.code];
-      if (!modToken) return;
-      hotkeyRec.pressedMods.delete(modToken);
-      if (hotkeyRec.pendingMod === modToken && hotkeyRec.pressedMods.size === 0) {
-        saveHotkey(modToken);
-      }
-    }
-
-    hotkeyBtn.addEventListener("click", () => {
-      if (hotkeyRec.recording) {
-        stopHotkeyRecording(true);
-        return;
-      }
-      hotkeyRec.prevSpec = hotkeyRec.spec;
-      hotkeyRec.recording = true;
-      hotkeyRec.pendingMod = null;
-      hotkeyRec.pressedMods.clear();
-      hotkeyBtn.textContent = HOTKEY_HINT_RECORDING;
-      hotkeyHint.textContent = HOTKEY_HINT_DEFAULT;
-      window.addEventListener("keydown", onHotkeyKeyDown, true);
-      window.addEventListener("keyup", onHotkeyKeyUp, true);
-    });
-
-    document.getElementById("s-hotkey-reset").addEventListener("click", () => {
-      hotkeyRec.spec = "rctrl";
-      if (hotkeyRec.recording) {
-        stopHotkeyRecording(false);
-      } else {
-        updateHotkeyButton(hotkeyRec.spec);
-        hotkeyHint.textContent = HOTKEY_HINT_DEFAULT;
-      }
+    document.getElementById("btn-browse-download").addEventListener("click", async () => {
+      const dir = await open({ directory: true, title: "Выберите папку для загрузок" });
+      if (typeof dir === "string" && dir) document.getElementById("s-download").value = dir;
     });
 
     async function loadSettings() {
       try {
         loadedSettings = await invoke("get_settings");
         document.getElementById("s-mode").value = loadedSettings.dictation_mode || "smooth";
-        hotkeyRec.spec = loadedSettings.dictation_hotkey || "rctrl";
-        if (hotkeyRec.recording) {
-          stopHotkeyRecording(false);
-        } else {
-          updateHotkeyButton(hotkeyRec.spec);
-        }
+        const hotkeySelect = document.getElementById("s-hotkey");
+        const savedHotkey = loadedSettings.dictation_hotkey || "rctrl";
+        hotkeySelect.value = [...hotkeySelect.options].some(o => o.value === savedHotkey) ? savedHotkey : "rctrl";
         document.getElementById("s-delay").value = loadedSettings.typing_delay_ms ?? 14;
-        document.getElementById("s-asr-model").value = loadedSettings.asr_model || "v4";
         document.getElementById("s-it-replacements").checked = loadedSettings.it_replacements !== false;
         document.getElementById("s-remove-fillers").checked = loadedSettings.remove_fillers !== false;
         document.getElementById("s-download").value = loadedSettings.download_dir || "";
-        document.getElementById("s-deepgram").value = loadedSettings.deepgram_api_key || "";
-        document.getElementById("s-deepseek").value = loadedSettings.deepseek_api_key || "";
       } catch (e) {
         document.getElementById("s-status").textContent = "Ошибка чтения настроек: " + e;
       }
@@ -932,13 +784,11 @@
     document.getElementById("btn-save-settings").addEventListener("click", async () => {
       const s = Object.assign({}, loadedSettings || {}, {
         dictation_mode: document.getElementById("s-mode").value,
-        dictation_hotkey: hotkeyRec.spec || "rctrl",
+        dictation_hotkey: document.getElementById("s-hotkey").value || "rctrl",
         typing_delay_ms: Math.max(4, Math.min(80, Number(document.getElementById("s-delay").value) || 14)),
         default_provider: "deepseek",
         download_dir: document.getElementById("s-download").value.trim(),
-        deepgram_api_key: document.getElementById("s-deepgram").value.trim(),
-        deepseek_api_key: document.getElementById("s-deepseek").value.trim(),
-        asr_model: document.getElementById("s-asr-model").value || "v4",
+        asr_model: "v4",
         it_replacements: document.getElementById("s-it-replacements").checked,
         remove_fillers: document.getElementById("s-remove-fillers").checked,
       });

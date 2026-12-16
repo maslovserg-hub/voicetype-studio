@@ -19,7 +19,7 @@ pub fn summarize_text(settings: &Settings, transcript: &str) -> Result<String, S
 
 pub fn translate_text(settings: &Settings, transcript: &str) -> Result<String, String> {
     if settings.deepseek_api_key.trim().is_empty() {
-        return translate_google(transcript, "русский");
+        return translate_free(transcript, "русский").map(|(t, _)| t);
     }
     run_llm_prompt(
         settings,
@@ -124,6 +124,94 @@ pub fn translate_google(text: &str, target_lang: &str) -> Result<String, String>
         translated.push(parse_google_translate_json(&raw)?);
     }
     Ok(translated.join(""))
+}
+
+fn parse_mymemory_json(raw: &str) -> Result<String, String> {
+    let val: serde_json::Value = serde_json::from_str(raw)
+        .map_err(|e| format!("Некорректный ответ MyMemory: {e}"))?;
+    if val
+        .get("quotaFinished")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false)
+    {
+        return Err("Дневной лимит MyMemory исчерпан".to_string());
+    }
+    let status_ok = match val.get("responseStatus") {
+        Some(v) if v.is_number() => v.as_i64() == Some(200),
+        Some(v) if v.is_string() => v.as_str() == Some("200"),
+        _ => false,
+    };
+    if !status_ok {
+        let details = val
+            .get("responseDetails")
+            .and_then(|v| v.as_str())
+            .unwrap_or("неизвестная ошибка");
+        return Err(format!("Ошибка MyMemory: {details}"));
+    }
+    let translated = val
+        .pointer("/responseData/translatedText")
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| "Пустой ответ MyMemory".to_string())?;
+    Ok(translated.trim().to_string())
+}
+
+pub fn translate_mymemory(text: &str, target_lang: &str) -> Result<String, String> {
+    let tl = map_google_lang(target_lang);
+    let sl = if text.chars().any(|c| ('\u{0400}'..='\u{04FF}').contains(&c)) {
+        "ru"
+    } else {
+        "en"
+    };
+    if sl == tl {
+        return Ok(text.to_string());
+    }
+    let sys_root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".to_string());
+    let curl = PathBuf::from(&sys_root).join(r"System32\curl.exe");
+    let mut translated = Vec::new();
+    for chunk in split_text_chunks(text, 420) {
+        if chunk.trim().is_empty() {
+            continue;
+        }
+        let output = Command::new(&curl)
+            .args([
+                "-sS",
+                "--max-time",
+                "12",
+                "-G",
+                "https://api.mymemory.translated.net/get",
+                "--data-urlencode",
+                &format!("q={chunk}"),
+                "--data-urlencode",
+                &format!("langpair={sl}|{tl}"),
+            ])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .creation_flags(CREATE_NO_WINDOW)
+            .output()
+            .map_err(|e| format!("Failed to spawn curl.exe: {e}"))?;
+        if !output.status.success() {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            return Err(format!("Ошибка запроса к MyMemory: {stderr}"));
+        }
+        let raw = String::from_utf8_lossy(&output.stdout);
+        translated.push(parse_mymemory_json(&raw)?);
+    }
+    Ok(translated.join("\n"))
+}
+
+pub fn translate_free(text: &str, target_lang: &str) -> Result<(String, &'static str), String> {
+    match translate_mymemory(text, target_lang) {
+        Ok(res) => Ok((res, "MyMemory")),
+        Err(e1) => {
+            log::warn!("MyMemory перевод не удался: {e1}; пробуем Google");
+            match translate_google(text, target_lang) {
+                Ok(res) => Ok((res, "Google")),
+                Err(e2) => Err(format!(
+                    "Перевод недоступен (MyMemory: {e1}; Google: {e2})"
+                )),
+            }
+        }
+    }
 }
 
 fn run_llm_prompt(settings: &Settings, transcript: &str, system_prompt: &str) -> Result<String, String> {
@@ -274,6 +362,19 @@ mod tests {
         assert_eq!(map_google_lang("французский"), "fr");
         assert_eq!(map_google_lang("китайский"), "zh-CN");
         assert_eq!(map_google_lang("unknown"), "ru");
+    }
+
+    #[test]
+    fn parses_mymemory_json() {
+        let ok = r#"{"responseData":{"translatedText":" Привет, мир! "},"responseStatus":200,"quotaFinished":false}"#;
+        assert_eq!(parse_mymemory_json(ok).unwrap(), "Привет, мир!");
+        let ok_str = r#"{"responseData":{"translatedText":"Hello"},"responseStatus":"200"}"#;
+        assert_eq!(parse_mymemory_json(ok_str).unwrap(), "Hello");
+        let quota = r#"{"responseData":{"translatedText":""},"responseStatus":200,"quotaFinished":true}"#;
+        assert_eq!(
+            parse_mymemory_json(quota).unwrap_err(),
+            "Дневной лимит MyMemory исчерпан"
+        );
     }
 
     #[test]
