@@ -59,6 +59,9 @@ def test_about_window_shows_version_description_and_author(ctk_root) -> None:
     assert any(__version__ in t for t in texts)
     assert "Автор: Сергей Маслов" in texts
     assert "Right Ctrl" in joined
+    assert "живые субтитры" in joined
+    assert "SRT" in joined
+    assert "скачивание видео" in joined
     assert "Telegram-бот" not in joined
     assert "озвучка" not in joined
     assert "Проверить обновления" in texts
@@ -94,3 +97,15 @@ def test_about_window_install_update_failure_shows_error(ctk_root) -> None:
 
     assert calls == []
     assert "не удалось" in win._update_status.cget("text").lower()
+
+
+def test_about_window_hides_install_button_when_release_is_withdrawn(ctk_root) -> None:
+    from desktop.about_window import AboutWindow
+
+    win = AboutWindow(ctk_root)
+    win._show_update_result(True, "1.0.12")
+    assert win._install_update_btn.winfo_manager() == "pack"
+
+    win._show_update_result(False, "У вас последняя версия.")
+
+    assert not win._install_update_btn.winfo_manager()

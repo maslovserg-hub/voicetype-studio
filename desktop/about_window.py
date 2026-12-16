@@ -24,10 +24,11 @@ from ._icons import apply_app_icon
 logger = logging.getLogger(__name__)
 
 DESCRIPTION = (
-    "Распознавание и обработка русской речи:\n"
     " • диктовка в любое окно по Right Ctrl\n"
-    " • транскрибация файлов и ссылок (YouTube и др.)\n"
-    " • краткое изложение и обработка текста через LLM"
+    " • транскрибация аудио и видео из файлов и по ссылкам\n"
+    " • живые субтитры и экспорт транскрипции в SRT\n"
+    " • скачивание видео по ссылке\n"
+    " • перевод, краткие итоги и обработка текста"
 )
 
 AUTHOR = "Сергей Маслов"
@@ -139,6 +140,7 @@ class AboutWindow(ctk.CTkToplevel):
     def _show_update_result(self, found: bool, payload: str) -> None:
         self._check_update_btn.configure(state="normal")
         if not found:
+            self._install_update_btn.pack_forget()
             self._update_status.configure(text=payload, text_color="#aaaaaa")
             return
         self._update_status.configure(
