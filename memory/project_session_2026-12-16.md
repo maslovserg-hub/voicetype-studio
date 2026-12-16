@@ -41,3 +41,13 @@
   - `dist_release/VoiceTypeStudio_v2.0.5_EXCICON.zip` (внутри `VoiceTypeStudio.exe` + `ИНСТРУКЦИЯ.txt` с честной пометкой про локальную диктовку и онлайн-перевод субтитров).
   - Релиз `v2.0.5` (`VoiceTypeStudio.exe` + `VoiceTypeStudio_v2.0.5_EXCICON.zip`) опубликован в оба репозитория: `maslovserg-hub/voicetype-studio-releases` и `maslovserg-hub/voicetype-studio`.
   - Финальная проверка: `cargo test` (**21 passed, 0 failed**), `cargo build --release` (0 warnings).
+
+
+## Вечерняя сессия (подарочные материалы и флешка EXCICON)
+- **Обновление локального приложения**: заменён `C:\Users\Сергей\AppData\Roaming\VoiceTypeStudio\VoiceTypeStudio.exe` на актуальную сборку `v2.0.5` из GitHub Releases (`34 640 896` байт).
+- **Интерактивный HTML-комикс (`dist_release/guide/index.html`)**: 6 сгенерированных 3D-кадров с роботом-маскотом (`comics/panel-1.jpg`–`6.jpg`) и реальными скриншотами интерфейса (`screens/screen-transcriber.png`, `screen-subtitles.png`).
+- **Карусель для Telegram / MAX / Instagram (`dist_release/carousel/slide-1.png`–`6.png`)**: full-bleed карточки `1080×1350` с крупной мобильной типографикой и текстами на русском.
+- **Два PDF-комикса (6 страниц, 1 кадр на страницу)**:
+  - `dist_release/Инструкция_VoiceType_Studio_Online.pdf` — с кликабельной кнопкой скачивания и шагом про распаковку ZIP.
+  - `dist_release/VoiceTypeStudio_USB_EXCICON/Инструкция_VoiceType_Studio.pdf` — офлайн-версия для флешки.
+- **Автономная папка для флешки (`dist_release/VoiceTypeStudio_USB_EXCICON/`)**: `VoiceTypeStudio.exe` + `Инструкция_VoiceType_Studio.pdf` + готовая модель `GigaAM v4` в `models\sherpa-onnx-nemo-transducer-punct-giga-am-v4-ru-en-2026-11-28\` (подхватывается автоматически без интернета).
