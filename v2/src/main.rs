@@ -305,6 +305,16 @@ fn set_always_on_top(window: tauri::WebviewWindow, enabled: bool) -> Result<(), 
 }
 
 #[tauri::command]
+fn set_subtitles_always_on_top(app: tauri::AppHandle, on: bool) -> Result<(), String> {
+    if let Some(window) = app.get_webview_window("subtitles") {
+        window
+            .set_always_on_top(on)
+            .map_err(|e| format!("set_subtitles_always_on_top failed: {e}"))?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
 fn open_settings_window(app: tauri::AppHandle) {
     if let Some(win) = app.get_webview_window("main") {
         let _ = win.show();
@@ -370,6 +380,44 @@ fn get_history_formatted(
 }
 
 #[tauri::command]
+fn delete_history_entry(state: State<'_, AppState>, id: i64) -> Result<(), String> {
+    history::delete(&state.cfg.history_db_path(), id)
+}
+
+#[tauri::command]
+fn save_subtitle_dialog(
+    state: State<'_, AppState>,
+    title: String,
+    messages: Vec<history::SubtitleMessage>,
+) -> Result<i64, String> {
+    history::save_subtitle_dialog(&state.cfg.history_db_path(), &title, &messages)
+}
+
+#[tauri::command]
+fn get_subtitle_dialogs(
+    state: State<'_, AppState>,
+    limit: usize,
+) -> Result<Vec<history::SubtitleDialogItem>, String> {
+    history::recent_subtitle_dialogs(&state.cfg.history_db_path(), limit)
+}
+
+#[tauri::command]
+fn get_subtitle_dialog_messages(
+    state: State<'_, AppState>,
+    id: i64,
+) -> Result<Vec<history::SubtitleMessage>, String> {
+    Ok(
+        history::get_subtitle_dialog_messages(&state.cfg.history_db_path(), id)?
+            .unwrap_or_default(),
+    )
+}
+
+#[tauri::command]
+fn delete_subtitle_dialog(state: State<'_, AppState>, id: i64) -> Result<(), String> {
+    history::delete_subtitle_dialog(&state.cfg.history_db_path(), id)
+}
+
+#[tauri::command]
 fn get_settings(state: State<'_, AppState>) -> settings::Settings {
     state.settings.read().unwrap().clone()
 }
@@ -432,7 +480,11 @@ fn start_dictation_engine(
         if trimmed.len() < (audio::SAMPLE_RATE as f32 * 0.3) as usize {
             return;
         }
+        if !audio::has_speech_energy(&trimmed) {
+            return;
+        }
         let trimmed_len = trimmed.len();
+        let peak_rms = audio::max_block_rms(&trimmed);
         let norm = audio::normalize(trimmed);
         let mut sess = session_for_flush.lock().unwrap();
         sess.ensure_utterance(utt_id);
@@ -460,9 +512,11 @@ fn start_dictation_engine(
             remove_fillers,
         );
 
-        if active_asr_model_for_flush == settings::AsrModel::V4
-            && trimmed_len < (audio::SAMPLE_RATE as f32 * 1.2) as usize
-            && text_clean::is_ghost_hallucination(&cleaned)
+        if remove_fillers
+            && trimmed_len < (audio::SAMPLE_RATE as f32 * 2.0) as usize
+            && (text_clean::is_ghost_hallucination(&cleaned)
+                || (text_clean::is_soft_ghost_word(&cleaned)
+                    && peak_rms < audio::CONFIDENT_SPEECH_RMS_TH))
         {
             return;
         }
@@ -702,12 +756,18 @@ fn main() {
             run_update,
             get_app_version,
             set_always_on_top,
+            set_subtitles_always_on_top,
             open_settings_window,
             set_live_options,
             start_live_subtitles,
             stop_live_subtitles,
             get_history,
             get_history_formatted,
+            delete_history_entry,
+            save_subtitle_dialog,
+            get_subtitle_dialogs,
+            get_subtitle_dialog_messages,
+            delete_subtitle_dialog,
             get_settings,
             save_settings
         ])

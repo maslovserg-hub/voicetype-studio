@@ -57,25 +57,29 @@
       font-weight: 600;
     }
     nav {
-      display: flex;
-      gap: 6px;
+      display: inline-flex;
+      gap: 2px;
+      padding: 3px;
+      background: #13141c;
+      border: 1px solid #2b2c3d;
+      border-radius: 999px;
     }
     .tab-btn {
       background: transparent;
       border: 1px solid transparent;
-      color: var(--muted);
-      padding: 7px 14px;
-      border-radius: 8px;
+      color: #9ca3af;
+      padding: 6px 14px;
+      border-radius: 999px;
       cursor: pointer;
       font-size: 13px;
       font-weight: 500;
       transition: 0.15s;
     }
-    .tab-btn:hover { color: var(--text); background: var(--surface-2); }
+    .tab-btn:hover { color: #f3f4f6; }
     .tab-btn.active {
-      color: var(--text);
-      background: var(--surface-2);
-      border-color: var(--border);
+      color: #f3f4f6;
+      background: #282a3d;
+      border-color: rgba(255,255,255,0.08);
     }
     main {
       flex: 1;
@@ -288,6 +292,25 @@
     .history-item:hover { border-color: var(--accent); background: var(--surface-2); }
     .history-label { font-weight: 600; font-size: 13.5px; }
     .history-meta { font-size: 12px; color: var(--muted); margin-top: 2px; }
+    .history-del-btn {
+      width: 28px;
+      height: 28px;
+      border-radius: 7px;
+      border: 1px solid transparent;
+      background: transparent;
+      color: #71717a;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      transition: all 0.15s;
+      flex-shrink: 0;
+    }
+    .history-del-btn:hover {
+      background: rgba(239, 68, 68, 0.14);
+      border-color: rgba(239, 68, 68, 0.35);
+      color: #f87171;
+    }
 
     .card {
       background: var(--surface);
@@ -738,8 +761,31 @@
               <div class="history-label">${escapeHtml(cleanLabel(item.label))}</div>
               <div class="history-meta">${escapeHtml(item.created_at)}</div>
             </div>
-            <span style="color:var(--muted);font-size:18px;line-height:1;">›</span>
+            <div style="display:flex;align-items:center;gap:4px;">
+              <button class="history-del-btn" title="Удалить" aria-label="Удалить">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                  <polyline points="3 6 5 6 21 6"></polyline>
+                  <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path>
+                  <path d="M10 11v6"></path>
+                  <path d="M14 11v6"></path>
+                  <path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"></path>
+                </svg>
+              </button>
+              <span style="color:var(--muted);font-size:18px;line-height:1;">›</span>
+            </div>
           `;
+          div.querySelector(".history-del-btn").addEventListener("click", async (e) => {
+            e.stopPropagation();
+            try {
+              await invoke("delete_history_entry", { id: item.id });
+              div.remove();
+              if (!listEl.querySelector(".history-item")) {
+                listEl.innerHTML = "<div style='color:var(--muted);font-size:13px;'>История пуста</div>";
+              }
+            } catch (err) {
+              setTrStatus("Ошибка удаления: " + err, "err");
+            }
+          });
           div.addEventListener("click", async () => {
             try {
               const res = await invoke("get_history_formatted", { id: item.id });
