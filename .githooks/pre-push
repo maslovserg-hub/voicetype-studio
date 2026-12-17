@@ -1,0 +1,4 @@
+#!/bin/sh
+set -eu
+repo_root="$(git rev-parse --show-toplevel)"
+cat | powershell.exe -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File "$repo_root/.githooks/dual-review.ps1" -ProjectPath "$repo_root" -PrePush -Remote "$1"
