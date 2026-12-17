@@ -84,3 +84,5 @@ v2/target/
 .DS_Store
 Thumbs.db
 desktop.ini
+
+memory/orchestration-log.jsonl
