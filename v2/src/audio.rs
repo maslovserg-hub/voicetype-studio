@@ -8,6 +8,8 @@ use std::time::Duration;
 pub const SAMPLE_RATE: u32 = 16_000;
 pub const BLOCKSIZE: usize = 1600; // 100 ms @ 16 kHz
 pub const SILENCE_TH: f32 = 0.004;
+pub const SPEECH_RMS_TH: f32 = 0.008;
+pub const CONFIDENT_SPEECH_RMS_TH: f32 = 0.020;
 pub const SILENCE_BLK: usize = 8; // 0.8 s of silence -> flush
 pub const MAX_BLOCKS: usize = 150; // 15 s max per utterance
 const WATCHDOG_INTERVAL: Duration = Duration::from_secs(2);
@@ -122,9 +124,15 @@ impl SharedAudioState {
             } else {
                 *sil = 0;
             }
-            *sil >= SILENCE_BLK || blocks.len() >= MAX_BLOCKS
+            if *sil >= SILENCE_BLK && blocks.len() <= *sil {
+                blocks.clear();
+                *sil = 0;
+                None
+            } else {
+                Some(*sil >= SILENCE_BLK || blocks.len() >= MAX_BLOCKS)
+            }
         };
-        if should_flush {
+        if should_flush == Some(true) {
             self.flush();
         }
     }
@@ -136,6 +144,24 @@ pub fn compute_rms(samples: &[f32]) -> f32 {
     }
     let sum_sq: f32 = samples.iter().map(|&s| s * s).sum();
     (sum_sq / samples.len() as f32).sqrt()
+}
+
+pub fn max_block_rms(audio: &[f32]) -> f32 {
+    if audio.is_empty() {
+        return 0.0;
+    }
+    audio
+        .chunks(BLOCKSIZE)
+        .map(compute_rms)
+        .fold(0.0f32, f32::max)
+}
+
+pub fn has_speech_energy(audio: &[f32]) -> bool {
+    let voiced = audio
+        .chunks(BLOCKSIZE)
+        .filter(|c| compute_rms(c) >= SILENCE_TH)
+        .count();
+    voiced >= 3 && max_block_rms(audio) >= SPEECH_RMS_TH
 }
 
 pub fn trim_trailing_silence(audio: &[f32]) -> Vec<f32> {
@@ -157,7 +183,7 @@ pub fn trim_trailing_silence(audio: &[f32]) -> Vec<f32> {
 pub fn normalize(mut audio: Vec<f32>) -> Vec<f32> {
     let peak = audio.iter().fold(0.0f32, |acc, &s| acc.max(s.abs()));
     if peak > 0.01 {
-        let scale = 0.95 / peak;
+        let scale = (0.95 / peak).min(12.0);
         for s in &mut audio {
             *s *= scale;
         }
@@ -309,5 +335,41 @@ fn open_stream(state: Arc<SharedAudioState>) -> Option<Stream> {
             log::warn!("Failed to build mic stream: {e}");
             None
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn max_block_rms_empty_and_constant() {
+        assert_eq!(max_block_rms(&[]), 0.0);
+        let audio = vec![0.05f32; BLOCKSIZE * 2];
+        assert!((max_block_rms(&audio) - 0.05).abs() < 1e-6);
+    }
+
+    #[test]
+    fn has_speech_energy_requires_two_voiced_blocks_and_peak() {
+        // Two voiced blocks -> not enough activity
+        assert!(!has_speech_energy(&vec![0.02f32; BLOCKSIZE * 2]));
+        // Three voiced blocks with sufficient peak energy -> speech
+        assert!(has_speech_energy(&vec![0.02f32; BLOCKSIZE * 3]));
+        // Only one block -> not enough activity
+        assert!(!has_speech_energy(&vec![0.05f32; BLOCKSIZE]));
+        // Blocks above SILENCE_TH but overall too quiet
+        assert!(!has_speech_energy(&vec![0.005f32; BLOCKSIZE * 3]));
+        // Empty
+        assert!(!has_speech_energy(&[]));
+    }
+
+    #[test]
+    fn normalize_caps_gain_at_12x() {
+        let quiet = normalize(vec![0.02f32; BLOCKSIZE]);
+        let peak = quiet.iter().fold(0.0f32, |a, &s| a.max(s.abs()));
+        assert!((peak - 0.24).abs() < 1e-5); // 0.02 * 12, not 0.95
+        let loud = normalize(vec![0.1f32; BLOCKSIZE]);
+        let peak = loud.iter().fold(0.0f32, |a, &s| a.max(s.abs()));
+        assert!((peak - 0.95).abs() < 1e-5);
     }
 }

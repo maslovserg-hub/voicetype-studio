@@ -1,5 +1,8 @@
 use crate::asr::AsrEngine;
-use crate::audio::{compute_rms, normalize, trim_trailing_silence, BLOCKSIZE, SAMPLE_RATE, SILENCE_TH};
+use crate::audio::{
+    compute_rms, has_speech_energy, max_block_rms, normalize, trim_trailing_silence, BLOCKSIZE,
+    CONFIDENT_SPEECH_RMS_TH, SAMPLE_RATE, SILENCE_TH,
+};
 use crate::settings::{AsrModel, Settings};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::SampleFormat;
@@ -16,7 +19,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const LIVE_SILENCE_BLK: usize = 8; // 0.8 s pause -> flush
-const LIVE_MAX_BLOCKS: usize = 100; // 10 s max per subtitle chunk
+const LIVE_MAX_BLOCKS: usize = 70; // 7 s max per subtitle chunk
 const ECHO_GATE_MS: u64 = 1200; // mute mic for 1.2s after partner speaks
 
 static NEXT_SUB_ID: AtomicU64 = AtomicU64::new(1);
@@ -30,6 +33,7 @@ pub struct SubtitleEvent {
     pub translate_provider: Option<String>,
     pub translate_error: Option<String>,
     pub timestamp: String,
+    pub is_partial: bool,
 }
 
 #[derive(Clone, Serialize)]
@@ -137,6 +141,7 @@ impl LiveSubtitlesController {
             let settings = settings.clone();
             let on_sub = on_sub.clone();
             let last_partner_ms = last_partner_ms.clone();
+            let partner_lang = partner_lang.clone();
             let partner_asr = if run_local_partner {
                 Some(asr.clone())
             } else {
@@ -149,6 +154,7 @@ impl LiveSubtitlesController {
                         running.clone(),
                         enabled,
                         level,
+                        partner_lang,
                         settings,
                         on_sub,
                         last_partner_ms,
@@ -194,6 +200,25 @@ impl LiveSubtitlesController {
     }
 }
 
+fn emit_finalize_only(
+    on_sub: &Arc<dyn Fn(SubtitleEvent) + Send + Sync>,
+    existing_id: u64,
+    speaker: &str,
+) {
+    if existing_id != 0 {
+        on_sub(SubtitleEvent {
+            id: existing_id,
+            speaker: speaker.to_string(),
+            original: String::new(),
+            translated: None,
+            translate_provider: None,
+            translate_error: None,
+            timestamp: chrono::Local::now().format("%H:%M:%S").to_string(),
+            is_partial: false,
+        });
+    }
+}
+
 fn now_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -205,11 +230,17 @@ fn run_partner_loopback(
     running: Arc<AtomicBool>,
     enabled: Arc<AtomicBool>,
     level: Arc<AtomicU32>,
+    partner_lang: String,
     settings: Settings,
     on_sub: Arc<dyn Fn(SubtitleEvent) + Send + Sync>,
     last_partner_ms: Arc<AtomicU64>,
     partner_asr: Option<Arc<AsrEngine>>,
 ) -> Result<(), String> {
+    let partner_target_lang = if partner_lang == "русский" {
+        "английский".to_string()
+    } else {
+        "русский".to_string()
+    };
     let host = cpal::default_host();
     let device = host
         .default_output_device()
@@ -226,6 +257,7 @@ fn run_partner_loopback(
     let blocks: Arc<Mutex<Vec<Vec<f32>>>> = Arc::new(Mutex::new(Vec::new()));
     let silence_cnt: Arc<Mutex<usize>> = Arc::new(Mutex::new(0));
     let worker_lock: Arc<Mutex<()>> = Arc::new(Mutex::new(()));
+    let current_sub_id = Arc::new(AtomicU64::new(0));
 
     let flush_audio = {
         let blocks = blocks.clone();
@@ -234,12 +266,15 @@ fn run_partner_loopback(
         let on_sub = on_sub.clone();
         let worker_lock = worker_lock.clone();
         let partner_asr = partner_asr.clone();
+        let current_sub_id = current_sub_id.clone();
+        let partner_target_lang = partner_target_lang.clone();
 
         Arc::new(move || {
             let mut b = blocks.lock().unwrap();
             if b.is_empty() {
                 return;
             }
+            let existing_id = current_sub_id.swap(0, Ordering::SeqCst);
             let total: usize = b.iter().map(|x| x.len()).sum();
             let mut audio = Vec::with_capacity(total);
             for chunk in b.drain(..) {
@@ -252,13 +287,20 @@ fn run_partner_loopback(
             let on_sub = on_sub.clone();
             let worker_lock = worker_lock.clone();
             let partner_asr = partner_asr.clone();
+            let partner_target_lang = partner_target_lang.clone();
 
             thread::spawn(move || {
                 let trimmed = trim_trailing_silence(&audio);
                 let duration_sec = trimmed.len() as f32 / SAMPLE_RATE as f32;
                 if duration_sec < 0.4 {
+                    emit_finalize_only(&on_sub, existing_id, "partner");
                     return;
                 }
+                if !has_speech_energy(&trimmed) {
+                    emit_finalize_only(&on_sub, existing_id, "partner");
+                    return;
+                }
+                let peak_rms = max_block_rms(&trimmed);
                 let norm = normalize(trimmed);
                 let res: Result<String, String> = {
                     let guard = worker_lock.lock().unwrap();
@@ -272,11 +314,20 @@ fn run_partner_loopback(
                 };
                 match res {
                     Ok(orig) if !orig.is_empty() => {
-                        if crate::text_clean::is_ghost_hallucination(&orig) {
+                        if crate::text_clean::is_ghost_hallucination(&orig)
+                            || (duration_sec < 2.0
+                                && crate::text_clean::is_soft_ghost_word(&orig)
+                                && peak_rms < CONFIDENT_SPEECH_RMS_TH)
+                        {
                             log::debug!("Live subtitles (partner): dropped ghost {:?}", orig);
+                            emit_finalize_only(&on_sub, existing_id, "partner");
                             return;
                         }
-                        let id = NEXT_SUB_ID.fetch_add(1, Ordering::Relaxed);
+                        let id = if existing_id != 0 {
+                            existing_id
+                        } else {
+                            NEXT_SUB_ID.fetch_add(1, Ordering::Relaxed)
+                        };
                         let ts = chrono::Local::now().format("%H:%M:%S").to_string();
                         on_sub(SubtitleEvent {
                             id,
@@ -286,15 +337,16 @@ fn run_partner_loopback(
                             translate_provider: None,
                             translate_error: None,
                             timestamp: ts.clone(),
+                            is_partial: false,
                         });
-                        if has_cyrillic(&orig) {
+                        if partner_target_lang == "русский" && has_cyrillic(&orig) {
                             return;
                         }
                         let (translated, translate_provider, translate_error) =
                             if !settings.deepseek_api_key.trim().is_empty() {
                                 match translate_deepseek(
                                     &orig,
-                                    "русский",
+                                    &partner_target_lang,
                                     settings.deepseek_api_key.trim(),
                                 ) {
                                     Ok(t) => {
@@ -303,7 +355,10 @@ fn run_partner_loopback(
                                     Err(e) => (None, None, Some(e)),
                                 }
                             } else {
-                                match crate::summarizer::translate_free(&orig, "русский") {
+                                match crate::summarizer::translate_free(
+                                    &orig,
+                                    &partner_target_lang,
+                                ) {
                                     Ok((t, prov)) => {
                                         (Some(t), Some(prov.to_string()), None)
                                     }
@@ -318,14 +373,33 @@ fn run_partner_loopback(
                             translate_provider,
                             translate_error,
                             timestamp: ts,
+                            is_partial: false,
                         });
                     }
-                    Ok(_) => {}
-                    Err(e) => log::warn!("Deepgram error: {e}"),
+                    Ok(_) => {
+                        emit_finalize_only(&on_sub, existing_id, "partner");
+                    }
+                    Err(e) => {
+                        log::warn!("Deepgram error: {e}");
+                        emit_finalize_only(&on_sub, existing_id, "partner");
+                    }
                 }
             });
         })
     };
+
+    if let Some(ref asr) = partner_asr {
+        spawn_partial_worker(
+            running.clone(),
+            enabled.clone(),
+            blocks.clone(),
+            worker_lock.clone(),
+            current_sub_id.clone(),
+            asr.clone(),
+            "partner",
+            on_sub.clone(),
+        );
+    }
 
     run_capture_loop(
         device,
@@ -373,6 +447,7 @@ fn run_me_mic(
     let blocks: Arc<Mutex<Vec<Vec<f32>>>> = Arc::new(Mutex::new(Vec::new()));
     let silence_cnt: Arc<Mutex<usize>> = Arc::new(Mutex::new(0));
     let worker_lock: Arc<Mutex<()>> = Arc::new(Mutex::new(()));
+    let current_sub_id = Arc::new(AtomicU64::new(0));
 
     let flush_audio = {
         let blocks = blocks.clone();
@@ -382,12 +457,14 @@ fn run_me_mic(
         let on_sub = on_sub.clone();
         let partner_lang = partner_lang.clone();
         let worker_lock = worker_lock.clone();
+        let current_sub_id = current_sub_id.clone();
 
         Arc::new(move || {
             let mut b = blocks.lock().unwrap();
             if b.is_empty() {
                 return;
             }
+            let existing_id = current_sub_id.swap(0, Ordering::SeqCst);
             let total: usize = b.iter().map(|x| x.len()).sum();
             let mut audio = Vec::with_capacity(total);
             for chunk in b.drain(..) {
@@ -406,8 +483,14 @@ fn run_me_mic(
                 let trimmed = trim_trailing_silence(&audio);
                 let duration_sec = trimmed.len() as f32 / SAMPLE_RATE as f32;
                 if duration_sec < 0.4 {
+                    emit_finalize_only(&on_sub, existing_id, "me");
                     return;
                 }
+                if !has_speech_energy(&trimmed) {
+                    emit_finalize_only(&on_sub, existing_id, "me");
+                    return;
+                }
+                let peak_rms = max_block_rms(&trimmed);
                 let norm = normalize(trimmed);
                 let orig = {
                     let guard = worker_lock.lock().unwrap();
@@ -416,13 +499,23 @@ fn run_me_mic(
                     orig
                 };
                 if orig.is_empty() {
+                    emit_finalize_only(&on_sub, existing_id, "me");
                     return;
                 }
-                if crate::text_clean::is_ghost_hallucination(&orig) {
+                if crate::text_clean::is_ghost_hallucination(&orig)
+                    || (duration_sec < 2.0
+                        && crate::text_clean::is_soft_ghost_word(&orig)
+                        && peak_rms < CONFIDENT_SPEECH_RMS_TH)
+                {
                     log::debug!("Live subtitles (me): dropped ghost {:?}", orig);
+                    emit_finalize_only(&on_sub, existing_id, "me");
                     return;
                 }
-                let id = NEXT_SUB_ID.fetch_add(1, Ordering::Relaxed);
+                let id = if existing_id != 0 {
+                    existing_id
+                } else {
+                    NEXT_SUB_ID.fetch_add(1, Ordering::Relaxed)
+                };
                 let ts = chrono::Local::now().format("%H:%M:%S").to_string();
                 on_sub(SubtitleEvent {
                     id,
@@ -432,6 +525,7 @@ fn run_me_mic(
                     translate_provider: None,
                     translate_error: None,
                     timestamp: ts.clone(),
+                    is_partial: false,
                 });
                 let (translated, translate_provider, translate_error) =
                     if !settings.deepseek_api_key.trim().is_empty() {
@@ -457,10 +551,22 @@ fn run_me_mic(
                     translate_provider,
                     translate_error,
                     timestamp: ts,
+                    is_partial: false,
                 });
             });
         })
     };
+
+    spawn_partial_worker(
+        running.clone(),
+        enabled.clone(),
+        blocks.clone(),
+        worker_lock.clone(),
+        current_sub_id.clone(),
+        asr.clone(),
+        "me",
+        on_sub.clone(),
+    );
 
     run_capture_loop(
         device,
@@ -478,6 +584,88 @@ fn run_me_mic(
         Some(last_partner_ms),
         Some(speakers_mode),
     )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn spawn_partial_worker(
+    running: Arc<AtomicBool>,
+    enabled: Arc<AtomicBool>,
+    blocks: Arc<Mutex<Vec<Vec<f32>>>>,
+    worker_lock: Arc<Mutex<()>>,
+    current_sub_id: Arc<AtomicU64>,
+    asr: Arc<AsrEngine>,
+    speaker: &'static str,
+    on_sub: Arc<dyn Fn(SubtitleEvent) + Send + Sync>,
+) {
+    thread::spawn(move || {
+        let mut last_text = String::new();
+        while running.load(Ordering::Relaxed) {
+            thread::sleep(Duration::from_millis(1100));
+            if !running.load(Ordering::Relaxed) {
+                break;
+            }
+            if !enabled.load(Ordering::Relaxed) {
+                continue;
+            }
+            let audio: Vec<f32> = {
+                let b = blocks.lock().unwrap();
+                if b.len() < 10 {
+                    last_text.clear();
+                    continue;
+                }
+                b.iter().flat_map(|chunk| chunk.iter().copied()).collect()
+            };
+            let trimmed = trim_trailing_silence(&audio);
+            if trimmed.len() < (SAMPLE_RATE as f32 * 0.5) as usize
+                || !has_speech_energy(&trimmed)
+            {
+                continue;
+            }
+            let Ok(guard) = worker_lock.try_lock() else {
+                continue;
+            };
+            let orig = asr.transcribe(&normalize(trimmed), SAMPLE_RATE);
+            drop(guard);
+            if orig.is_empty()
+                || crate::text_clean::is_ghost_hallucination(&orig)
+                || orig == last_text
+            {
+                continue;
+            }
+            if blocks.lock().unwrap().is_empty() {
+                continue;
+            }
+            let sub_id = {
+                let cur = current_sub_id.load(Ordering::SeqCst);
+                if cur != 0 {
+                    cur
+                } else {
+                    let fresh = NEXT_SUB_ID.fetch_add(1, Ordering::Relaxed);
+                    match current_sub_id.compare_exchange(
+                        0,
+                        fresh,
+                        Ordering::SeqCst,
+                        Ordering::SeqCst,
+                    ) {
+                        Ok(_) => fresh,
+                        Err(actual) => actual,
+                    }
+                }
+            };
+            last_text = orig.clone();
+            let ts = chrono::Local::now().format("%H:%M:%S").to_string();
+            on_sub(SubtitleEvent {
+                id: sub_id,
+                speaker: speaker.to_string(),
+                original: orig,
+                translated: None,
+                translate_provider: None,
+                translate_error: None,
+                timestamp: ts,
+                is_partial: true,
+            });
+        }
+    });
 }
 
 #[allow(clippy::too_many_arguments)]

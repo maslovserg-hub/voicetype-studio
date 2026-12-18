@@ -139,7 +139,19 @@ pub fn is_ghost_hallucination(text: &str) -> bool {
         .to_lowercase();
     matches!(
         normalized.as_str(),
-        "okay" | "ok" | "oh" | "ohh" | "uh" | "um" | "ah" | "hmm" | "mm"
+        "oh" | "ohh" | "uh" | "um" | "ah" | "hmm" | "mm" | "эф" | "эм" | "хм" | "мм" | "ээ"
+            | "а" | "э" | "м" | "ох" | "эх" | "okay" | "ok"
+    )
+}
+
+pub fn is_soft_ghost_word(text: &str) -> bool {
+    let normalized = text
+        .trim()
+        .trim_end_matches(['.', '!', '?', ',', '…'])
+        .to_lowercase();
+    matches!(
+        normalized.as_str(),
+        "да" | "окей" | "ага" | "угу" | "ой" | "ай"
     )
 }
 
@@ -235,7 +247,7 @@ pub fn clean_dictation_text_with_options(
     // and "с косяками? Да. И я..." -> "с косяками? И я..."
     let s3 = if remove_fillers {
         let re_ghost = RE_GHOST_SENTENCE.get_or_init(|| {
-            Regex::new(r"(?i)([.!?…])\s+(?:да|окей|ок|okay|ok|ohh?|hmm?)[.…](?:$|(\s+))").unwrap()
+            Regex::new(r"(?i)([.!?…])\s+(?:да|окей|ок|эф|эм|хм|мм|эх|ох|а|э|okay|ok|ohh?|hmm?)[.…](?:$|(\s+))").unwrap()
         });
         let mut cur = s3;
         loop {
@@ -293,6 +305,33 @@ mod tests {
         assert!(is_ghost_hallucination("uh!"));
         assert!(!is_ghost_hallucination("Okay, let's go."));
         assert!(!is_ghost_hallucination("Привет"));
+    }
+
+    #[test]
+    fn detects_russian_ghost_fillers() {
+        assert!(is_ghost_hallucination("Эф."));
+        assert!(is_ghost_hallucination("эм"));
+    }
+
+    #[test]
+    fn detects_soft_ghost_words() {
+        assert!(is_soft_ghost_word("Да."));
+        assert!(is_soft_ghost_word("Окей."));
+        assert!(!is_soft_ghost_word("Okay."));
+        assert!(!is_soft_ghost_word("ok!"));
+        assert!(!is_soft_ghost_word("  OK  "));
+        assert!(!is_soft_ghost_word("Да, я согласен."));
+        assert!(!is_soft_ghost_word("Привет."));
+    }
+
+    #[test]
+    fn strips_ghost_words_after_punctuation() {
+        assert_eq!(clean_dictation_text("На самом деле. Да."), "На самом деле.");
+        assert_eq!(
+            clean_dictation_text("закончил речь. Эф. А на самом деле"),
+            "закончил речь. А на самом деле"
+        );
+        assert_eq!(clean_dictation_text("все звуки. Да. Да."), "все звуки.");
     }
 
     #[test]

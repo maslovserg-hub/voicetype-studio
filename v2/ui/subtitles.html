@@ -34,57 +34,218 @@
       user-select: none;
     }
     .top {
-      padding: 7px 10px;
+      padding: 6px 10px;
       background: var(--surface);
       border-bottom: 1px solid var(--border);
       display: flex;
       align-items: center;
       justify-content: space-between;
       gap: 8px;
+      flex-wrap: nowrap;
     }
-    .top-left, .top-right {
+    .channels {
       display: flex;
       align-items: center;
-      gap: 8px;
+      gap: 6px;
+      flex: 0 0 auto;
     }
-    .chan-lbl {
-      display: flex;
+    .toggle-pill {
+      display: inline-flex;
       align-items: center;
-      gap: 5px;
+      justify-content: center;
+      gap: 6px;
+      width: 118px;
+      position: relative;
+      overflow: hidden;
+      padding: 4px 0 7px;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 999px;
       font-size: 12px;
+      color: var(--muted);
       cursor: pointer;
+      transition: all 0.15s;
       white-space: nowrap;
     }
-    .icon-btn {
-      padding: 6px 9px;
-      font-size: 14px;
-      line-height: 1;
+    .toggle-pill:hover { border-color: #454c66; color: var(--text); }
+    .toggle-pill.active {
+      color: var(--text);
+      border-color: rgba(255, 107, 0, 0.45);
+      background: rgba(255, 107, 0, 0.10);
     }
-    #opts-panel {
-      display: none;
-      padding: 7px 10px;
-      background: var(--surface-2);
-      border-bottom: 1px solid var(--border);
+    #btn-me.active {
+      border-color: rgba(78, 161, 255, 0.45);
+      background: rgba(78, 161, 255, 0.10);
+    }
+    .pill-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: #555d7a;
+      flex: 0 0 auto;
+      transition: all 0.2s;
+    }
+    .toggle-pill.active .pill-dot {
+      background: var(--accent);
+      box-shadow: 0 0 6px var(--accent);
+    }
+    #btn-me.active .pill-dot {
+      background: var(--blue);
+      box-shadow: 0 0 6px var(--blue);
+    }
+    .tabs {
+      display: inline-flex;
+      gap: 2px;
+      padding: 3px;
+      background: #13141c;
+      border: 1px solid #2b2c3d;
+      border-radius: 999px;
+      flex: 0 0 auto;
+    }
+    .tab-btn {
+      background: transparent;
+      border: 1px solid transparent;
+      color: #9ca3af;
+      padding: 6px 14px;
+      border-radius: 999px;
+      cursor: pointer;
+      font-size: 13px;
+      font-weight: 500;
+      transition: 0.15s;
+    }
+    .tab-btn:hover { color: #f3f4f6; }
+    .tab-btn.active {
+      color: #f3f4f6;
+      background: #282a3d;
+      border-color: rgba(255,255,255,0.08);
+    }
+    .pin-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 34px;
+      height: 34px;
+      padding: 0;
+      background: #1d1e2b;
+      color: #d4d4d8;
+      border: 1px solid #2b2c3d;
+      border-radius: 9px;
+      font-size: 12px;
+      cursor: pointer;
+      transition: all 0.15s;
+    }
+    .pin-btn:hover { color: var(--text); background: var(--surface-2); border-color: var(--border); }
+    .pin-btn.active {
+      color: #8ec5ff;
+      background: rgba(78, 161, 255, 0.14);
+      border-color: rgba(78, 161, 255, 0.45);
+    }
+    .pin-btn svg, .foot-btn svg { width: 17px; height: 17px; display: block; }
+    .view { display: none; flex: 1; min-height: 0; flex-direction: column; overflow: hidden; }
+    .view.active { display: flex; }
+    #sub-history-list {
+      flex: 1;
+      overflow-y: auto;
+      padding: 10px 12px;
+      display: flex;
       flex-direction: column;
       gap: 8px;
+      user-select: text;
+    }
+    .sub-history-item {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 12px 14px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      cursor: pointer;
+      transition: 0.12s;
+    }
+    .sub-history-item:hover { border-color: var(--accent); background: var(--surface-2); }
+    .sub-history-title { font-weight: 600; font-size: 13.5px; }
+    .sub-history-meta { font-size: 12px; color: var(--muted); margin-top: 2px; }
+    .history-del-btn {
+      width: 28px;
+      height: 28px;
+      border-radius: 7px;
+      border: 1px solid transparent;
+      background: transparent;
+      color: #71717a;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      transition: all 0.15s;
+      flex-shrink: 0;
+    }
+    .history-del-btn:hover {
+      background: rgba(239, 68, 68, 0.14);
+      border-color: rgba(239, 68, 68, 0.35);
+      color: #f87171;
+    }
+    .foot-btn {
+      width: 34px;
+      height: 34px;
+      padding: 0;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      background: #1d1e2b;
+      color: #d4d4d8;
+      border: 1px solid #2b2c3d;
+      border-radius: 9px;
+      cursor: pointer;
+      transition: all 0.15s;
+    }
+    .foot-btn:hover { color: var(--text); background: var(--surface-2); border-color: var(--border); }
+    #btn-font-dec, #btn-font-inc { font-size: 13px; font-weight: 600; }
+    #btn-copy .check { display: none; }
+    #btn-copy.copied { color: var(--ok); }
+    #btn-copy.copied .copy { display: none; }
+    #btn-copy.copied .check { display: block; }
+    #btn-clear:hover { color: #f87171; background: rgba(239, 68, 68, 0.14); border-color: rgba(239, 68, 68, 0.35); }
+    #opts-panel {
+      display: none;
+      position: fixed;
+      right: 12px;
+      bottom: 54px;
+      z-index: 40;
+      width: 300px;
+      padding: 12px;
+      background: #1c1f2b;
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.5);
+      flex-direction: column;
+      gap: 10px;
     }
     #opts-panel.open { display: flex; }
-    .opts-row {
+    .opt-row {
       display: flex;
-      gap: 8px;
       align-items: center;
+      justify-content: space-between;
+      gap: 12px;
     }
-    .srv-row {
+    .opt-label {
+      font-size: 12px;
+      color: var(--muted);
+      white-space: nowrap;
+    }
+    .opts-status {
       display: flex;
-      gap: 8px;
-      align-items: center;
+      gap: 6px;
       flex-wrap: wrap;
+      padding-top: 9px;
+      border-top: 1px solid var(--border);
     }
     .pill {
       display: inline-flex;
       align-items: center;
       gap: 6px;
-      font-size: 11.5px;
+      font-size: 11px;
       color: var(--muted);
       background: var(--bg);
       border: 1px solid var(--border);
@@ -92,33 +253,18 @@
       padding: 3px 9px;
       white-space: nowrap;
     }
-    #btn-toggle-opts {
-      position: relative;
-      width: 30px;
-      height: 30px;
-      padding: 0;
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-    }
-    .warn-badge {
-      position: absolute;
-      top: 3px;
-      right: 3px;
-      width: 7px;
-      height: 7px;
-      border-radius: 50%;
-      background: #f5a623;
-      box-shadow: 0 0 0 2px var(--surface);
-    }
     .meter {
-      width: 44px;
-      height: 6px;
-      background: var(--bg);
-      border-radius: 999px;
+      position: absolute;
+      left: 10px;
+      right: 10px;
+      bottom: 2px;
+      height: 2.5px;
+      border-radius: 2px;
+      background: rgba(255, 255, 255, 0.08);
       overflow: hidden;
     }
     .meter-fill {
+      display: block;
       height: 100%;
       width: 0%;
       background: var(--accent);
@@ -132,10 +278,34 @@
       background: var(--bg);
       color: var(--text);
       border: 1px solid var(--border);
-      border-radius: 6px;
+      border-radius: 7px;
       padding: 5px 8px;
       font-size: 12px;
+      max-width: 176px;
+      outline: none;
+      cursor: pointer;
     }
+    .sel:hover { border-color: #454c66; }
+    .sel:focus { border-color: rgba(255, 107, 0, 0.55); }
+    [data-tip] { position: relative; }
+    [data-tip]:hover::after {
+      content: attr(data-tip);
+      position: absolute;
+      bottom: calc(100% + 8px);
+      left: 50%;
+      transform: translateX(-50%);
+      background: #1c1c26;
+      color: #e4e4e7;
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
+      border-radius: 7px;
+      font-size: 11px;
+      padding: 4px 8px;
+      white-space: nowrap;
+      pointer-events: none;
+      z-index: 50;
+    }
+    .pin-btn[data-tip]:hover::after { left: 0; transform: none; }
     .btn {
       background: var(--accent);
       color: #fff;
@@ -183,13 +353,6 @@
     }
     .dot.ok { background: var(--ok); }
     .dot.err { background: var(--err); }
-    #status-dot { display: none; }
-    #status-dot.connecting, #status-dot.ok, #status-dot.err { display: inline-block; }
-    #status-dot.ok { animation: pulseOk 2s ease-in-out infinite; }
-    @keyframes pulseOk {
-      0%, 100% { opacity: 1; box-shadow: 0 0 0 0 rgba(46, 204, 113, 0.4); }
-      50% { opacity: 0.7; box-shadow: 0 0 0 4px rgba(46, 204, 113, 0); }
-    }
     @keyframes pulse {
       0%, 100% { opacity: 1; box-shadow: 0 0 0 0 rgba(245, 166, 35, 0.45); }
       50% { opacity: 0.55; box-shadow: 0 0 0 5px rgba(245, 166, 35, 0); }
@@ -245,6 +408,8 @@
     }
     .scroll-down-btn:hover { background: var(--border); }
     .entry.me { border-left-color: var(--blue); }
+    .entry.msg.partial { opacity: 0.78; }
+    .entry.msg.partial .orig { font-style: italic; }
     .meta { font-size: 11px; color: var(--muted); }
     .orig { margin-top: 2px; line-height: 1.4; }
     .trans { margin-top: 3px; color: #ffb37a; line-height: 1.4; }
@@ -260,7 +425,7 @@
       white-space: pre;
     }
     .footer {
-      padding: 8px 12px;
+      padding: 6px 10px;
       background: var(--surface);
       border-top: 1px solid var(--border);
       display: flex;
@@ -269,43 +434,67 @@
       gap: 8px;
       font-size: 12px;
       color: var(--muted);
+      flex-wrap: nowrap;
+    }
+    .footer-group {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+    }
+    #btn-start {
+      width: 84px;
+      height: 34px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      padding: 0;
+      border-radius: 7px;
+    }
+    #btn-start.stop {
+      background: rgba(255, 82, 82, 0.16);
+      color: var(--err);
+      border: 1px solid rgba(255, 82, 82, 0.35);
     }
   </style>
 </head>
 <body>
   <div class="top">
-    <div class="top-left">
-      <span id="status-dot" class="dot" title="Остановлено"></span>
-      <label class="chan-lbl"><input id="chk-partner" type="checkbox" checked /> Собеседник</label>
-      <div class="meter"><div id="m-partner" class="meter-fill"></div></div>
-      <label class="chan-lbl"><input id="chk-me" type="checkbox" checked /> Вы</label>
-      <div class="meter"><div id="m-me" class="meter-fill me"></div></div>
-    </div>
-    <div class="top-right">
-      <button id="btn-toggle-opts" class="btn btn-sec icon-btn" title="Язык и защита от эха">
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-          <circle cx="12" cy="12" r="3"></circle>
-          <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
-        </svg>
-        <span id="opts-warn" class="warn-badge" style="display:none;"></span>
+    <div class="channels">
+      <button id="btn-partner" class="toggle-pill active" type="button">
+        <span class="pill-dot"></span>
+        <span>Собеседник</span>
+        <span class="meter"><span id="m-partner" class="meter-fill"></span></span>
       </button>
-      <button id="btn-start" class="btn">Старт</button>
-      <button id="btn-stop" class="btn btn-danger" style="display:none;">Стоп</button>
+      <button id="btn-me" class="toggle-pill active" type="button">
+        <span class="pill-dot"></span>
+        <span>Вы</span>
+        <span class="meter"><span id="m-me" class="meter-fill me"></span></span>
+      </button>
+    </div>
+    <div class="tabs">
+      <button class="tab-btn active" data-tab="chat" type="button">Беседа</button>
+      <button class="tab-btn" data-tab="history" type="button">История</button>
     </div>
   </div>
 
   <div id="opts-panel">
-    <div class="opts-row">
-      <span class="badge" style="font-size:12px;opacity:0.85;padding:4px 8px;border:1px solid var(--border);border-radius:6px;">RU ↔ EN</span>
-      <select id="audio-mode" class="sel" title="Защита от эха">
+    <div class="opt-row">
+      <span class="opt-label">Защита от эха</span>
+      <select id="sel-echo" class="sel">
         <option value="speakers">Колонки</option>
         <option value="headphones">Наушники</option>
       </select>
     </div>
-    <div class="srv-row">
-      <span class="pill"><span class="dot" id="dot-dg"></span> Распознавание (Deepgram)</span>
-      <span class="pill"><span class="dot" id="dot-ds"></span> Перевод (DeepSeek)</span>
-      <button id="btn-opts-settings" class="btn btn-sec" style="display:none;padding:3px 8px;font-size:11px;">Настройки</button>
+    <div class="opt-row">
+      <span class="opt-label">Направление</span>
+      <select id="sel-dir" class="sel">
+        <option value="английский">Собеседник EN ↔ Вы RU</option>
+        <option value="русский">Собеседник RU ↔ Вы EN</option>
+      </select>
+    </div>
+    <div class="opts-status">
+      <span class="pill"><span class="dot" id="dot-dg"></span><span id="txt-dg">Распознавание</span></span>
+      <span class="pill"><span class="dot" id="dot-ds"></span><span id="txt-ds">Перевод</span></span>
     </div>
   </div>
 
@@ -314,25 +503,55 @@
     <button id="btn-open-settings" class="btn btn-sec" style="display:none;padding:3px 8px;font-size:11px;">Настройки</button>
   </div>
 
-  <div class="feed-wrap">
-    <div id="feed" class="feed" style="font-size:14px;"></div>
-    <button id="btn-scroll-down" class="scroll-down-btn" title="Вниз">↓</button>
-  </div>
+  <div id="view-chat" class="view active">
+    <div class="feed-wrap">
+      <div id="feed" class="feed" style="font-size:14px;"></div>
+      <button id="btn-scroll-down" class="scroll-down-btn" title="Вниз">↓</button>
+    </div>
 
-  <div class="footer">
-    <div style="display:flex;gap:10px;align-items:center;">
-      <label style="display:flex;align-items:center;gap:4px;cursor:pointer;">
-        <input id="chk-ontop" type="checkbox" checked /> Поверх окон
-      </label>
-      <div style="display:flex;gap:4px;align-items:center;">
-        <button id="btn-font-dec" class="btn btn-sec" style="padding:2px 7px;">A-</button>
-        <button id="btn-font-inc" class="btn btn-sec" style="padding:2px 7px;">A+</button>
+    <div class="footer">
+      <div class="footer-group">
+        <button id="btn-ontop" class="pin-btn active" type="button" data-tip="Поверх окон">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 17v5"></path>
+            <path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"></path>
+          </svg>
+        </button>
+        <button id="btn-font-dec" class="foot-btn" type="button" data-tip="Уменьшить шрифт">A-</button>
+        <button id="btn-font-inc" class="foot-btn" type="button" data-tip="Увеличить шрифт">A+</button>
+      </div>
+      <div class="footer-group">
+        <button id="btn-copy" class="foot-btn" type="button" data-tip="Копировать диалог">
+          <svg class="copy" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="9" y="9" width="11" height="11" rx="2"></rect>
+            <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
+          </svg>
+          <svg class="check" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <polyline points="20 6 9 17 4 12"></polyline>
+          </svg>
+        </button>
+        <button id="btn-clear" class="foot-btn" type="button" data-tip="Очистить">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <polyline points="3 6 5 6 21 6"></polyline>
+            <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path>
+            <path d="M10 11v6"></path>
+            <path d="M14 11v6"></path>
+            <path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"></path>
+          </svg>
+        </button>
+        <button id="btn-opts" class="foot-btn" type="button" data-tip="Настройки">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="3"></circle>
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+          </svg>
+        </button>
+        <button id="btn-start" class="btn" type="button">Старт</button>
       </div>
     </div>
-    <div style="display:flex;gap:6px;">
-      <button id="btn-copy" class="btn btn-sec" style="padding:4px 9px;">Копировать</button>
-      <button id="btn-clear" class="btn btn-sec" style="padding:4px 9px;">Очистить</button>
-    </div>
+  </div>
+
+  <div id="view-history" class="view">
+    <div id="sub-history-list"></div>
   </div>
 
   <script>
@@ -341,15 +560,16 @@
 
     let fontSize = 14;
     const dialogLines = [];
+    let currentMessages = [];
+    let currentMsgIds = [];
+    let loadedFromHistory = false;
+    let partnerOn = true;
+    let meOn = true;
+    let alwaysOnTop = true;
+    let liveRunning = false;
 
     const feed = document.getElementById("feed");
-    const statusDot = document.getElementById("status-dot");
     const scrollDownBtn = document.getElementById("btn-scroll-down");
-
-    function setDot(state, title) {
-      statusDot.className = state ? "dot " + state : "dot";
-      if (title !== undefined) statusDot.title = title;
-    }
 
     let statusTimer = null;
     function hideStatus() {
@@ -417,20 +637,30 @@
       scrollDownBtn.classList.remove("visible");
     });
 
-    function syncOptions() {
+    function updateOptions() {
       invoke("set_live_options", {
-        partner: document.getElementById("chk-partner").checked,
-        me: document.getElementById("chk-me").checked,
-        speakers: document.getElementById("audio-mode").value === "speakers",
+        partner: partnerOn,
+        me: meOn,
+        speakers: document.getElementById("sel-echo").value === "speakers",
       }).catch(() => {});
     }
 
-    document.getElementById("chk-partner").addEventListener("change", syncOptions);
-    document.getElementById("chk-me").addEventListener("change", syncOptions);
-    document.getElementById("audio-mode").addEventListener("change", syncOptions);
+    document.getElementById("btn-partner").addEventListener("click", () => {
+      partnerOn = !partnerOn;
+      document.getElementById("btn-partner").classList.toggle("active", partnerOn);
+      updateOptions();
+    });
+    document.getElementById("btn-me").addEventListener("click", () => {
+      meOn = !meOn;
+      document.getElementById("btn-me").classList.toggle("active", meOn);
+      updateOptions();
+    });
+    document.getElementById("sel-echo").addEventListener("change", updateOptions);
 
-    document.getElementById("chk-ontop").addEventListener("change", (e) => {
-      invoke("set_always_on_top", { enabled: e.target.checked }).catch(() => {});
+    document.getElementById("btn-ontop").addEventListener("click", () => {
+      alwaysOnTop = !alwaysOnTop;
+      document.getElementById("btn-ontop").classList.toggle("active", alwaysOnTop);
+      invoke("set_subtitles_always_on_top", { on: alwaysOnTop }).catch(() => {});
     });
 
     document.getElementById("btn-font-dec").addEventListener("click", () => {
@@ -446,73 +676,78 @@
       invoke("open_settings_window").catch(() => {});
     });
 
-    document.getElementById("btn-opts-settings").addEventListener("click", () => {
-      invoke("open_settings_window").catch(() => {});
-    });
-
     function setSrvDot(el, hasKey) {
       el.className = "dot " + (hasKey ? "ok" : "err");
-      el.title = hasKey ? "Ключ настроен" : "Ключ не задан";
     }
 
     async function checkServiceKeys() {
       try {
-        const dotDg = document.getElementById("dot-dg");
-        const pillDg = dotDg.parentElement;
-        setSrvDot(dotDg, true);
-        pillDg.lastChild.textContent = " Распознавание (Локально)";
-        const dotDs = document.getElementById("dot-ds");
-        const pillDs = dotDs.parentElement;
-        setSrvDot(dotDs, true);
-        pillDs.lastChild.textContent = " Перевод (Авто)";
-        document.getElementById("opts-warn").style.display = "none";
-        document.getElementById("btn-opts-settings").style.display = "none";
+        setSrvDot(document.getElementById("dot-dg"), true);
+        document.getElementById("txt-dg").textContent = "Распознавание (Локально)";
+        setSrvDot(document.getElementById("dot-ds"), true);
+        document.getElementById("txt-ds").textContent = "Перевод (Авто)";
       } catch (e) {
         // leave indicators neutral if settings are unavailable
       }
     }
 
-    document.getElementById("btn-toggle-opts").addEventListener("click", () => {
+    document.getElementById("btn-opts").addEventListener("click", () => {
       const panel = document.getElementById("opts-panel");
       panel.classList.toggle("open");
       if (panel.classList.contains("open")) checkServiceKeys();
     });
 
     document.getElementById("btn-start").addEventListener("click", async () => {
+      const btn = document.getElementById("btn-start");
+      if (liveRunning) {
+        await invoke("stop_live_subtitles");
+        await saveCurrentDialog();
+        liveRunning = false;
+        btn.textContent = "Старт";
+        btn.classList.remove("stop");
+        hideStatus();
+        return;
+      }
+      if (loadedFromHistory) {
+        feed.innerHTML = "";
+        dialogLines.length = 0;
+      }
+      loadedFromHistory = false;
+      currentMessages = [];
+      currentMsgIds = [];
       const setBtn = document.getElementById("btn-open-settings");
       setBtn.style.display = "none";
-      syncOptions();
+      updateOptions();
       hideStatus();
-      setDot("connecting", "Подключение…");
       try {
-        await invoke("start_live_subtitles", { mode: "английский", partnerAsr: "local" });
-        document.getElementById("btn-start").style.display = "none";
-        document.getElementById("btn-stop").style.display = "inline-block";
-        setDot("ok", "в эфире");
+        const mode = document.getElementById("sel-dir").value;
+        await invoke("start_live_subtitles", { mode, partnerAsr: "local" });
+        liveRunning = true;
+        btn.textContent = "Стоп";
+        btn.classList.add("stop");
         hideStatus();
       } catch (err) {
         const msg = String(err);
-        setDot("err", msg);
         showStatus(msg, "err", { settings: msg.includes("Настройках"), persist: true });
       }
     });
 
-    document.getElementById("btn-stop").addEventListener("click", async () => {
-      await invoke("stop_live_subtitles");
-      document.getElementById("btn-start").style.display = "inline-block";
-      document.getElementById("btn-stop").style.display = "none";
-      hideStatus();
-      setDot("", "Остановлено");
-    });
-
-    document.getElementById("btn-clear").addEventListener("click", () => {
+    document.getElementById("btn-clear").addEventListener("click", async () => {
+      await saveCurrentDialog();
       document.getElementById("feed").innerHTML = "";
       dialogLines.length = 0;
+    });
+
+    window.addEventListener("beforeunload", () => {
+      saveCurrentDialog();
     });
 
     document.getElementById("btn-copy").addEventListener("click", async () => {
       if (!dialogLines.length) return;
       await navigator.clipboard.writeText(dialogLines.join("\n\n"));
+      const btn = document.getElementById("btn-copy");
+      btn.classList.add("copied");
+      setTimeout(() => btn.classList.remove("copied"), 1200);
       showStatus("Диалог скопирован", "ok");
     });
 
@@ -523,21 +758,41 @@
     });
 
     listen("live-subtitle", (e) => {
-      const { id, speaker, original, translated, timestamp, translate_provider, translate_error } = e.payload;
+      const { id, speaker, original, translated, timestamp, translate_provider, translate_error, is_partial } = e.payload;
       const dotDs = document.getElementById("dot-ds");
-      const pillDs = dotDs.parentElement;
+      const txtDs = document.getElementById("txt-ds");
       if (translate_provider) {
         dotDs.className = "dot ok";
-        pillDs.lastChild.textContent = ` Перевод (${translate_provider})`;
-        pillDs.title = "";
+        txtDs.textContent = `Перевод (${translate_provider})`;
       } else if (translate_error) {
         dotDs.className = "dot err";
-        pillDs.lastChild.textContent = " Перевод недоступен";
-        pillDs.title = translate_error;
+        txtDs.textContent = "Перевод недоступен";
       }
       const who = speaker === "me" ? "Вы" : "Собеседник";
+      if (!is_partial && original && original.trim()) {
+        const idx = id ? currentMsgIds.indexOf(String(id)) : -1;
+        if (idx >= 0) {
+          currentMessages[idx].speaker = speaker;
+          currentMessages[idx].original = original;
+          if (translated) currentMessages[idx].translated = translated;
+          currentMessages[idx].timestamp = timestamp;
+        } else {
+          currentMessages.push({
+            speaker,
+            original,
+            translated: translated || "",
+            timestamp,
+          });
+          currentMsgIds.push(id ? String(id) : null);
+        }
+      }
       const existing = id ? feed.querySelector(`.msg[data-sub-id="${id}"]`) : null;
       if (existing) {
+        existing.classList.toggle("partial", !!is_partial);
+        const origEl = existing.querySelector(".orig");
+        if (origEl && original && origEl.textContent !== original) {
+          origEl.textContent = original;
+        }
         if (translated) {
           let trans = existing.querySelector(".trans");
           if (!trans) {
@@ -545,27 +800,35 @@
             trans.className = "trans";
             existing.appendChild(trans);
           }
-          trans.innerHTML = renderWordsHtml(translated, 0, 28);
-          const line = `[${timestamp}] ${who}: ${original}\n→ ${translated}`;
-          for (let i = dialogLines.length - 1; i >= 0; i--) {
-            if (dialogLines[i].startsWith(`[${timestamp}] ${who}: ${original}`)) {
-              dialogLines[i] = line;
-              break;
+          if (is_partial) {
+            trans.textContent = translated;
+          } else {
+            trans.innerHTML = renderWordsHtml(translated, 0, 28);
+          }
+          if (!is_partial) {
+            const line = `[${timestamp}] ${who}: ${original}\n→ ${translated}`;
+            for (let i = dialogLines.length - 1; i >= 0; i--) {
+              if (dialogLines[i].startsWith(`[${timestamp}] ${who}: ${original}`)) {
+                dialogLines[i] = line;
+                break;
+              }
             }
           }
         }
         feed.scrollTop = feed.scrollHeight;
         return;
       }
-      dialogLines.push(`[${timestamp}] ${who}: ${original}` + (translated ? `\n→ ${translated}` : ""));
+      if (!is_partial) {
+        dialogLines.push(`[${timestamp}] ${who}: ${original}` + (translated ? `\n→ ${translated}` : ""));
+      }
 
       const shouldAutoScroll = isNearBottom();
       const div = document.createElement("div");
-      div.className = "entry msg" + (speaker === "me" ? " me" : "");
+      div.className = "entry msg" + (speaker === "me" ? " me" : "") + (is_partial ? " partial" : "");
       div.dataset.subId = String(id || "");
       div.innerHTML = `
         <div class="meta">${who} · ${escapeHtml(timestamp)}</div>
-        <div class="orig">${renderWordsHtml(original, 0, 38)}</div>
+        <div class="orig">${is_partial ? escapeHtml(original) : renderWordsHtml(original, 0, 38)}</div>
         ${translated ? `<div class="trans">${renderWordsHtml(translated, 120, 38)}</div>` : ""}
       `;
       feed.appendChild(div);
@@ -574,6 +837,111 @@
       } else {
         scrollDownBtn.classList.add("visible");
       }
+    });
+
+    async function saveCurrentDialog() {
+      if (currentMessages.length === 0 || loadedFromHistory) return;
+      const first = currentMessages.find(m => m.original && m.original.trim());
+      const rawTitle = first ? first.original.trim() : "Диалог";
+      const title = rawTitle.length > 52 ? rawTitle.slice(0, 52) + "…" : rawTitle;
+      try {
+        await invoke("save_subtitle_dialog", { title, messages: currentMessages });
+      } catch (e) {
+        showStatus("Ошибка сохранения диалога: " + e, "err");
+      }
+      currentMessages = [];
+      currentMsgIds = [];
+    }
+
+    function renderHistoryMessages(messages) {
+      for (const m of messages) {
+        const who = m.speaker === "me" ? "Вы" : "Собеседник";
+        dialogLines.push(`[${m.timestamp}] ${who}: ${m.original}` + (m.translated ? `\n→ ${m.translated}` : ""));
+        const div = document.createElement("div");
+        div.className = "entry msg" + (m.speaker === "me" ? " me" : "");
+        div.innerHTML = `
+          <div class="meta">${who} · ${escapeHtml(m.timestamp)}</div>
+          <div class="orig">${escapeHtml(m.original)}</div>
+          ${m.translated ? `<div class="trans">${escapeHtml(m.translated)}</div>` : ""}
+        `;
+        feed.appendChild(div);
+      }
+    }
+
+    async function loadSubtitleHistory() {
+      const listEl = document.getElementById("sub-history-list");
+      listEl.innerHTML = "<div style='color:var(--muted);font-size:13px;'>Загрузка…</div>";
+      try {
+        const items = await invoke("get_subtitle_dialogs", { limit: 50 });
+        if (!items.length) {
+          listEl.innerHTML = "<div style='color:var(--muted);font-size:13px;'>История пуста</div>";
+          return;
+        }
+        listEl.innerHTML = "";
+        for (const item of items) {
+          const div = document.createElement("div");
+          div.className = "sub-history-item";
+          div.innerHTML = `
+            <div>
+              <div class="sub-history-title">${escapeHtml(item.title)}</div>
+              <div class="sub-history-meta">${escapeHtml(item.created_at)} · ${item.message_count} реплик</div>
+            </div>
+            <div style="display:flex;align-items:center;gap:4px;">
+              <button class="history-del-btn" title="Удалить" aria-label="Удалить">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                  <polyline points="3 6 5 6 21 6"></polyline>
+                  <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path>
+                  <path d="M10 11v6"></path>
+                  <path d="M14 11v6"></path>
+                  <path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"></path>
+                </svg>
+              </button>
+              <span style="color:var(--muted);font-size:18px;line-height:1;">›</span>
+            </div>
+          `;
+          div.querySelector(".history-del-btn").addEventListener("click", async (e) => {
+            e.stopPropagation();
+            try {
+              await invoke("delete_subtitle_dialog", { id: item.id });
+              div.remove();
+              if (!listEl.querySelector(".sub-history-item")) {
+                listEl.innerHTML = "<div style='color:var(--muted);font-size:13px;'>История пуста</div>";
+              }
+            } catch (err) {
+              showStatus("Ошибка удаления: " + err, "err");
+            }
+          });
+          div.addEventListener("click", async () => {
+            try {
+              const messages = await invoke("get_subtitle_dialog_messages", { id: item.id });
+              loadedFromHistory = true;
+              currentMessages = [];
+              currentMsgIds = [];
+              feed.innerHTML = "";
+              dialogLines.length = 0;
+              renderHistoryMessages(messages);
+              feed.scrollTop = feed.scrollHeight;
+              await switchTab("chat");
+            } catch (err) {
+              showStatus("Ошибка загрузки диалога: " + err, "err");
+            }
+          });
+          listEl.appendChild(div);
+        }
+      } catch (e) {
+        listEl.innerHTML = `<div style='color:var(--err);font-size:13px;'>Ошибка загрузки истории: ${escapeHtml(String(e))}</div>`;
+      }
+    }
+
+    async function switchTab(tab) {
+      document.querySelectorAll(".tab-btn").forEach(b => b.classList.toggle("active", b.dataset.tab === tab));
+      document.getElementById("view-chat").classList.toggle("active", tab === "chat");
+      document.getElementById("view-history").classList.toggle("active", tab === "history");
+      if (tab === "history") await loadSubtitleHistory();
+    }
+
+    document.querySelectorAll(".tab-btn").forEach(btn => {
+      btn.addEventListener("click", () => switchTab(btn.dataset.tab));
     });
 
     function renderWordsHtml(text, startDelayMs = 0, stepMs = 40) {
