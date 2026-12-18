@@ -23,7 +23,9 @@ mod updater;
 mod win_input;
 
 use serde::Serialize;
+use std::os::windows::process::CommandExt;
 use std::path::PathBuf;
+use std::process::Command;
 use std::sync::atomic::{AtomicIsize, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::thread;
@@ -76,6 +78,19 @@ fn cancel_transcription(state: State<'_, AppState>) {
 #[tauri::command]
 fn save_text_file(path: String, content: String) -> Result<(), String> {
     std::fs::write(&path, content).map_err(|e| format!("Не удалось сохранить файл: {e}"))
+}
+
+#[tauri::command]
+fn open_external_url(url: String) -> Result<(), String> {
+    if !url.starts_with("https://") {
+        return Err("Only https URLs are allowed".into());
+    }
+    Command::new("rundll32")
+        .args(["url.dll,FileProtocolHandler", &url])
+        .creation_flags(0x0800_0000)
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| format!("Не удалось открыть ссылку: {e}"))
 }
 
 #[tauri::command]
@@ -769,7 +784,8 @@ fn main() {
             get_subtitle_dialog_messages,
             delete_subtitle_dialog,
             get_settings,
-            save_settings
+            save_settings,
+            open_external_url
         ])
         .setup(|app| {
             let open_item = MenuItem::with_id(app, "open", "Транскриптор", true, None::<&str>)?;

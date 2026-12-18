@@ -18,6 +18,8 @@
       --err: #ff5252;
     }
     * { box-sizing: border-box; }
+    .ext-link { text-decoration: none; cursor: pointer; }
+    .ext-link:hover { text-decoration: underline; }
     *::-webkit-scrollbar { width: 12px; height: 12px; cursor: default; }
     *::-webkit-scrollbar-track { background: transparent; cursor: default; }
     *::-webkit-scrollbar-thumb { background: #555d7a; border-radius: 999px; border: 3px solid transparent; background-clip: content-box; min-height: 44px; cursor: default; }
@@ -447,11 +449,11 @@
           <li>Скачивание видео и аудио по ссылке</li>
         </ul>
         <div style="margin-top:16px;padding-top:14px;border-top:1px solid var(--border);display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;">
-          <div style="display:flex;align-items:center;gap:10px;">
-            <span aria-label="EXCICON" style="font-weight:700;font-size:17px;letter-spacing:0.04em;color:#ffffff;">EXC<span style="color:#EAA93B;">I</span>CON</span>
-            <span style="font-size:12px;color:var(--muted);">Специальный выпуск для Клуба и Школы EXCICON</span>
+          <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+            <a href="https://excicon.ru/?utm_source=voicetype&utm_medium=app&utm_campaign=ny_gift" class="ext-link" aria-label="EXCICON" style="font-weight:700;font-size:17px;letter-spacing:0.04em;color:#ffffff;text-decoration:none;">EXC<span style="color:#EAA93B;">I</span>CON</a>
+            <span style="font-size:12px;color:var(--muted);">Сделано для Клуба и Школы EXCICON — <a href="https://excicon.ru/?utm_source=voicetype&utm_medium=app&utm_campaign=ny_gift" class="ext-link" style="color:#EAA93B;text-decoration:none;">excicon.ru</a></span>
           </div>
-          <span style="font-size:12px;color:var(--muted);">Автор: Сергей Маслов</span>
+          <span style="font-size:12px;color:var(--muted);">Вопросы и идеи: <a href="https://t.me/Sergei_A_Maslov" class="ext-link" style="color:var(--accent);text-decoration:none;">@Sergei_A_Maslov</a></span>
         </div>
       </div>
 
@@ -536,6 +538,14 @@
     let currentFormatted = { plain: "", timestamps: "", srt: "" };
     let currentFmt = "plain";
     let loadedSettings = null;
+
+    // External links: open in system browser via backend command
+    document.addEventListener("click", (e) => {
+      const a = e.target.closest("a.ext-link");
+      if (!a) return;
+      e.preventDefault();
+      invoke("open_external_url", { url: a.href });
+    });
 
     // Tabs (both nav buttons and gear icon)
     document.querySelectorAll("[data-tab]").forEach(btn => {
