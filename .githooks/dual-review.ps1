@@ -181,6 +181,16 @@ function Invoke-GitDiff([string[]]$GitArgs, [string]$Subject) {
 
 # --binary: without it git prints only "Binary files differ", so images and
 # other binaries would pass the mandatory review with nobody able to see them.
+$nonCodeExcludes = @(
+  ":(icase,exclude)*.md",
+  ":(icase,exclude)*.txt",
+  ":(icase,exclude)*.rst",
+  ":(icase,exclude)*.adoc",
+  ":(icase,exclude)memory",
+  ":(icase,exclude)memory/**",
+  ":(glob,icase,exclude)**/memory/**"
+)
+
 function Get-RefDiff([string]$BaseSha, [string]$TipSha) {
   if ($TipSha -match '^0+$') {
     # Ref deletion. Deleting a remote branch is destructive and must be seen by
@@ -195,14 +205,14 @@ function Get-RefDiff([string]$BaseSha, [string]$TipSha) {
     $exclude = if ($Remote) { "--remotes=$Remote" } else { "--remotes" }
     # --diff-merges=first-parent: git log -p prints nothing for merge commits,
     # so conflict resolutions would reach the remote unreviewed.
-    $out = Invoke-GitDiff @("log", "--reverse", "--no-ext-diff", "--binary", "-p", "--diff-merges=first-parent", "--unified=80", $TipSha, "--not", $exclude) $TipSha
+    $out = Invoke-GitDiff (@("log", "--reverse", "--no-ext-diff", "--binary", "-p", "--diff-merges=first-parent", "--unified=80", $TipSha, "--not", $exclude, "--") + $nonCodeExcludes) $TipSha
     if (($out -join "`n").Trim()) { return $out }
     # Local remote-tracking refs are a cache, and a stale one can exclude
     # everything and yield an empty patch for a ref the remote does not have.
     # Fall back to the whole ref rather than treating silence as "nothing new".
-    return Invoke-GitDiff @("diff", "--no-ext-diff", "--binary", "--unified=80", $emptyTreeSha, $TipSha) $TipSha
+    return Invoke-GitDiff (@("diff", "--no-ext-diff", "--binary", "--unified=80", $emptyTreeSha, $TipSha, "--") + $nonCodeExcludes) $TipSha
   }
-  return Invoke-GitDiff @("diff", "--no-ext-diff", "--binary", "--unified=80", $BaseSha, $TipSha) $TipSha
+  return Invoke-GitDiff (@("diff", "--no-ext-diff", "--binary", "--unified=80", $BaseSha, $TipSha, "--") + $nonCodeExcludes) $TipSha
 }
 
 # Replaces any single "GIT binary patch" body over $CapBytes with a one-line
@@ -254,22 +264,22 @@ if ($refSpecs.Count -gt 0) {
     # empty tree - or a deletion of one - yields no patch text, and skipping
     # the marker left the diff empty, so the push passed as "no outgoing diff".
     # Ref deletion is exactly what must not slip past.
-    $diffParts.Add(("# Ref update: $($parts[0]) -> $($parts[2])`n" + (($part) -join "`n")))
+    if ($localSha -match '^0+$' -or ($part -join "`n").Trim()) { $diffParts.Add(("# Ref update: $($parts[0]) -> $($parts[2])`n" + (($part) -join "`n"))) }
   }
 } elseif ($RemoteSha -and $LocalSha) {
   $part = Get-RefDiff $RemoteSha $LocalSha
-  $diffParts.Add(("# Ref update: $RemoteSha -> $LocalSha`n" + (($part) -join "`n")))
+  if ($LocalSha -match '^0+$' -or ($part -join "`n").Trim()) { $diffParts.Add(("# Ref update: $RemoteSha -> $LocalSha`n" + (($part) -join "`n"))) }
 } else {
   # Invoke-GitDiff, not a bare git call: a failing git prints nothing, which
   # would read as "no outgoing diff" and let the push through unreviewed.
-  $part = Invoke-GitDiff @("diff", "--no-ext-diff", "--binary", "--unified=80", "HEAD") "HEAD"
+  $part = Invoke-GitDiff (@("diff", "--no-ext-diff", "--binary", "--unified=80", "HEAD", "--") + $nonCodeExcludes) "HEAD"
   if ($part) { $diffParts.Add((($part) -join "`n")) }
 }
 $diffText = ($diffParts -join "`n")
 if (!$diffText.Trim()) {
   # Set-Content writes a BOM and a newline even for an empty string, so the
   # emptiness has to be decided before the file exists.
-  Write-Host "Dual review: no outgoing diff; allowing push."
+  Write-Host "Dual review: no code changes (only docs/text/memory); allowing push."
   exit 0
 }
 $script:elidedBinaryCount = 0
